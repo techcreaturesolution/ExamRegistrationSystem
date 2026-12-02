@@ -68,6 +68,7 @@ const RETURN_MSG: Record<string, ['success' | 'error' | 'warn', string]> = {
   success: ['success', 'Fee paid successfully. A receipt has been sent to your email / mobile.'],
   failed: ['error', 'Payment failed. No fee was recorded; you can try again or pay with the challan.'],
   cancelled: ['warn', 'Payment was cancelled.'],
+  mismatch: ['warn', 'Your payment was for an earlier fee amount, so the fee is still due. The accounts section will refund or adjust it; contact the helpdesk.'],
   invalid: ['error', 'The payment response could not be verified. If money was deducted, use "Re-check status" below.'],
 };
 
@@ -290,7 +291,7 @@ export default function ApplicationView() {
           </p>
           {corr ? (
             <>
-              <ApplicationChoices exam={exam} value={corr} onChange={(p) => setCorr({ ...corr, ...p })} disabled={busy} />
+              <ApplicationChoices exam={exam} value={corr} onChange={(p) => setCorr((c) => c && { ...c, ...p, answers: p.answers ? { ...c.answers, ...p.answers } : c.answers })} disabled={busy} />
               <div className="flex gap-2">
                 <button
                   className="btn-primary"

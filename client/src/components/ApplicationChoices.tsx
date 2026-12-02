@@ -62,12 +62,8 @@ function LazyInput({ value, onCommit, type = 'text', disabled }: { value: string
 export function ApplicationChoices({ exam, value, onChange, disabled }: { exam: Exam; value: Choices; onChange: (patch: Choices) => void; disabled?: boolean }) {
   const t = useT();
   const answers = value.answers || {};
-  const setAnswer = (key: string, v: Answer | undefined) => {
-    const next = { ...answers };
-    if (v === undefined || v === '') delete next[key];
-    else next[key] = v;
-    onChange({ answers: next });
-  };
+  // Only the changed answer is sent ('' clears it), so a save made from an older render cannot drop other answers.
+  const setAnswer = (key: string, v: Answer | undefined) => onChange({ answers: { [key]: v ?? '' } });
   return (
     <div className="grid gap-4 md:grid-cols-2">
       {(exam.posts?.length || 0) > 1 && (

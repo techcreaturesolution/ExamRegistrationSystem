@@ -65,7 +65,15 @@ r.get('/:id', async (req, res) => {
 r.patch('/:id', async (req, res) => {
   const app = await ownApplication(req);
   if (app.status !== 'draft') throw new HttpError(400, 'Confirmed applications cannot be edited');
-  app.set(cleanForm(app.exam, formSchema.parse(req.body)));
+  const input = formSchema.parse(req.body);
+  const form = cleanForm(app.exam, input);
+  // Draft saves send only the answers that changed; an empty value clears one.
+  if (input.answers) {
+    const merged: Record<string, unknown> = { ...(app.answers || {}), ...form.answers };
+    for (const [k, v] of Object.entries(input.answers)) if (v === '') delete merged[k];
+    form.answers = merged as typeof form.answers;
+  }
+  app.set(form);
   await app.save();
   res.json({ application: app });
 });
@@ -208,7 +216,12 @@ r.post('/:id/payment/verify', async (req, res) => {
   const body = z.object({ orderId: z.string().min(1), paymentId: z.string().trim().max(80).optional(), signature: z.string().max(200).optional() }).parse(req.body);
   const payment = await Payment.findOne({ orderId: body.orderId, application: app._id });
   if (!payment) throw new HttpError(404, 'Payment order not found');
-  if (payment.status === 'paid') return res.json({ application: await completePayment(payment, payment.paymentId!) });
+  const settle = async (paymentId: string) => {
+    const done = await completePayment(payment, paymentId);
+    if (done?.feeStatus === 'pending') throw new HttpError(409, 'This payment was for an earlier fee amount, so the fee is still due. The accounts section will refund or adjust it; contact the helpdesk.');
+    res.json({ application: done });
+  };
+  if (payment.status === 'paid') return settle(payment.paymentId!);
   assertPayable(app);
   if (payment.provider === 'razorpay') {
     if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature ?? '')) {
@@ -216,10 +229,10 @@ r.post('/:id/payment/verify', async (req, res) => {
       await payment.save();
       throw new HttpError(400, 'Payment verification failed');
     }
-    return res.json({ application: await completePayment(payment, body.paymentId) });
+    return settle(body.paymentId);
   }
   if (!env.demoMode) throw new HttpError(400, 'Demo payments are disabled');
-  res.json({ application: await completePayment(payment, `DEMO${Date.now().toString(36).toUpperCase()}`) });
+  await settle(`DEMO${Date.now().toString(36).toUpperCase()}`);
 });
 
 r.get('/:id/call-letter', async (req, res) => {
