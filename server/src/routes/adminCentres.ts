@@ -54,6 +54,12 @@ r.patch('/centres/:id', requirePerm('exams'), async (req, res) => {
   const before = centre.toObject();
   centre.set(body);
   await centre.save();
+  // A roll-number batch may have taken seats while this was saved; undo a cut below the seats now in use.
+  if (body.capacity !== undefined && body.capacity < (await maxUsed(centre._id))) {
+    centre.capacity = before.capacity;
+    await centre.save();
+    throw new HttpError(409, 'Seats were allocated here while you saved; capacity cannot go below them. Reload and try again.');
+  }
   await audit(req, { action: 'centre.update', entity: 'centre', entityId: centre._id, summary: centre.code, changes: diff(before, centre.toObject(), Object.keys(body)) });
   res.json({ centre });
 });
