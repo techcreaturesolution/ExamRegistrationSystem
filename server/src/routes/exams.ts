@@ -104,10 +104,19 @@ r.get('/exams/:id/answer-key/:stage.pdf', async (req, res) => {
   res.type('application/pdf').attachment(`${stage}-answer-key-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).send(await renderAnswerKey(exam.toObject(), stage, key.answers, keyChanges(prov?.answers, key.answers, stage)));
 });
 
+// A published result cannot change until it is withdrawn, so one render per publication serves every download.
+const meritCache = new Map<string, { at: number; pdf: Promise<Buffer> }>();
 r.get('/exams/:id/merit-list.pdf', async (req, res) => {
   const exam = await Exam.findById(req.params.id);
   if (!exam?.resultPublished) throw new HttpError(404, 'Result is not published');
-  res.type('application/pdf').attachment(`merit-list-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).send(await meritListPdf(exam));
+  const at = exam.resultPublishedAt?.getTime() ?? 0;
+  let hit = meritCache.get(String(exam._id));
+  if (!hit || hit.at !== at) {
+    hit = { at, pdf: meritListPdf(exam) };
+    meritCache.set(String(exam._id), hit);
+    hit.pdf.catch(() => meritCache.delete(String(exam._id)));
+  }
+  res.type('application/pdf').attachment(`merit-list-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).send(await hit.pdf);
 });
 
 // Signed, short-lived link so the score card can be downloaded after one CAPTCHA-checked lookup.
