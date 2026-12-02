@@ -14,6 +14,9 @@ import { profileGaps } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
 
+
+// Questions as the candidate answered them, so later advertisement edits do not change printed answers.
+const questionSnapshot = (exam: { questions?: { key: string; label: string; type: string }[] }) => (exam.questions || []).map((q) => ({ key: q.key, label: q.label, type: q.type }));
 const r = Router();
 
 async function ownApplication(req: Request) {
@@ -105,7 +108,7 @@ r.post('/:id/confirm', async (req, res) => {
     feeAmount: eligibility.fee,
     feeStatus: eligibility.fee > 0 ? 'pending' : 'not_required',
     challanNo: eligibility.fee > 0 ? `CH${app.applicationNo}` : undefined,
-    snapshot: buildSnapshot(req.user, profile),
+    snapshot: { ...buildSnapshot(req.user, profile), questions: questionSnapshot(app.exam) },
   });
   await app.save();
   await notify(req.user, {
@@ -136,7 +139,7 @@ r.post('/:id/correct', async (req, res) => {
     app.set({ feeAmount: eligibility.fee > 0 ? fee : 0, feeStatus: eligibility.fee > 0 ? 'pending' : 'not_required', challanNo: eligibility.fee > 0 ? `CH${app.applicationNo}` : undefined });
     if (!eligibility.fee) app.lateFee = 0;
   }
-  app.set({ eligibility, category: profile.personal?.category, snapshot: buildSnapshot(req.user, profile), corrections: (app.corrections || 0) + 1, correctedAt: new Date() });
+  app.set({ eligibility, category: profile.personal?.category, snapshot: { ...buildSnapshot(req.user, profile), questions: questionSnapshot(app.exam) }, corrections: (app.corrections || 0) + 1, correctedAt: new Date() });
   await app.save();
   await notify(req.user, {
     subject: `Application corrected – ${app.exam.advtNo}`,

@@ -192,6 +192,7 @@ export interface ProfilePayload {
 }
 
 export interface Snapshot {
+  questions?: Pick<ExamQuestion, 'key' | 'label' | 'type'>[];
   personal: Personal;
   address: Profile['address'];
   education: Education[];

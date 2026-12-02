@@ -195,7 +195,7 @@ export function ApplicationSheet({ app }: SheetProps) {
           </table>
         </>
       )}
-      {(app.medium || (app.exam.questions || []).some((q) => app.answers?.[q.key] !== undefined)) && (
+      {(app.medium || (s.questions || app.exam.questions || []).some((q) => app.answers?.[q.key] !== undefined)) && (
         <>
           <div className="mt-3 font-bold">Advertisement-specific details</div>
           <table>
@@ -206,7 +206,7 @@ export function ApplicationSheet({ app }: SheetProps) {
                   <td>{app.medium}</td>
                 </tr>
               )}
-              {(app.exam.questions || [])
+              {(s.questions || app.exam.questions || [])
                 .filter((q) => app.answers?.[q.key] !== undefined)
                 .map((q) => {
                   const v = app.answers?.[q.key];

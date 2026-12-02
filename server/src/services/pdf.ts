@@ -152,7 +152,7 @@ function applicationBody(doc: Doc, app: Loose, img: Img) {
   imageBox(doc, img.signature, bx, top + 145, 110, 40, 'Signature');
   doc.y = Math.max(end, top + 200);
 
-  const answers = ((app.exam.questions || []) as Loose[]).filter((q) => app.answers?.[q.key] !== undefined).map((q) => [q.label, typeof app.answers[q.key] === 'boolean' ? (app.answers[q.key] ? 'Yes' : 'No') : String(app.answers[q.key])] as [string, string]);
+  const answers = ((s.questions || app.exam.questions || []) as Loose[]).filter((q) => app.answers?.[q.key] !== undefined).map((q) => [q.label, typeof app.answers[q.key] === 'boolean' ? (app.answers[q.key] ? 'Yes' : 'No') : String(app.answers[q.key])] as [string, string]);
   if (answers.length) {
     section(doc, 'Advertisement-specific details');
     kv(doc, answers, { keyW: 0.55 });
