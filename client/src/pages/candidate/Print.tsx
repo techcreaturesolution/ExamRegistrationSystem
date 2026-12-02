@@ -9,7 +9,7 @@ import { addressText, CATEGORY_LABELS, EDU_LABELS, fmtDate, fmtDateTime, fullNam
 import type { Application, Education, Exam, Experience, Snapshot } from '../../lib/types';
 
 // Printed sheets are only rendered for confirmed applications, which always carry a snapshot.
-type PrintableApp = Application & { snapshot: Snapshot };
+export type PrintableApp = Application & { snapshot: Snapshot };
 interface SheetProps {
   app: PrintableApp;
 }

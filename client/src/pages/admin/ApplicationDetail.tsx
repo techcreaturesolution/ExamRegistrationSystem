@@ -4,6 +4,7 @@ import { Alert, Badge, Field, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage, openFile } from '../../lib/api';
 import { EDU_LABELS, fmtDateTime, inr } from '../../lib/format';
 import { ApplicationSheet } from '../candidate/Print';
+import type { PrintableApp } from '../candidate/Print';
 import type { AdminApplication, Payment } from '../../lib/types';
 
 export default function ApplicationDetail() {
@@ -47,7 +48,7 @@ export default function ApplicationDetail() {
   return (
     <div className="grid gap-6 xl:grid-cols-3">
       <div className="space-y-4 xl:col-span-2">
-        {a.snapshot ? <ApplicationSheet app={a} /> : <Alert kind="warn">The candidate has not confirmed this application yet.</Alert>}
+        {a.snapshot ? <ApplicationSheet app={a as unknown as PrintableApp} /> : <Alert kind="warn">The candidate has not confirmed this application yet.</Alert>}
       </div>
       <div className="no-print space-y-4">
         <div className="card">

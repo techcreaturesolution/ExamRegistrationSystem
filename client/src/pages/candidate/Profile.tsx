@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ChangeEvent, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ImageUploader, MarksheetUploader } from '../../components/Uploader';
 import { Alert, Empty, Field, Spinner } from '../../components/ui';
@@ -6,7 +6,7 @@ import { api, errorMessage, openFile } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { CATEGORY_LABELS, EDU_LABELS, fmtDate, GENDER_LABELS, isoDate, MARITAL_LABELS, resultText } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
-import type { ProfilePayload } from '../../lib/types';
+import type { Experience, Meta, ProfilePayload } from '../../lib/types';
 
 const TABS = [
   ['personal', '1. Personal details'],
@@ -16,9 +16,24 @@ const TABS = [
   ['documents', '5. Photo, sign & thumb'],
 ];
 
-function useSave(setData) {
-  const [state, setState] = useState({ busy: false, error: '', ok: '' });
-  async function save(fn, ok = 'Saved') {
+// Form drafts hold raw input values (strings from inputs); the server validates and coerces them.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Form = Record<string, any>;
+type SetData = (d: ProfilePayload) => void;
+interface TabProps {
+  data: ProfilePayload;
+  setData: SetData;
+  rules?: Meta['uploadRules'];
+}
+interface SaveState {
+  busy: boolean;
+  error: string;
+  ok: string;
+}
+
+function useSave(setData: SetData): [SaveState, (fn: () => Promise<{ data: ProfilePayload }>, ok?: string) => Promise<boolean>] {
+  const [state, setState] = useState<SaveState>({ busy: false, error: '', ok: '' });
+  async function save(fn: () => Promise<{ data: ProfilePayload }>, ok = 'Saved') {
     setState({ busy: true, error: '', ok: '' });
     try {
       const r = await fn();
@@ -33,7 +48,7 @@ function useSave(setData) {
   return [state, save];
 }
 
-function Select({ value, onChange, options, required }) {
+function Select({ value, onChange, options, required }: { value?: string | null; onChange: (v: string) => void; options: Record<string, string>; required?: boolean }) {
   return (
     <select className="input" value={value ?? ''} onChange={(e) => onChange(e.target.value)} required={required}>
       <option value="">Select</option>
@@ -46,13 +61,15 @@ function Select({ value, onChange, options, required }) {
   );
 }
 
-function YesNo({ value, onChange }) {
+function YesNo({ value, onChange }: { value?: boolean | null; onChange: (v: boolean) => void }) {
   return (
     <div className="flex gap-4 pt-2 text-sm">
-      {[
-        [true, 'Yes'],
-        [false, 'No'],
-      ].map(([v, l]) => (
+      {(
+        [
+          [true, 'Yes'],
+          [false, 'No'],
+        ] as const
+      ).map(([v, l]) => (
         <label key={l} className="flex items-center gap-1">
           <input type="radio" checked={Boolean(value) === v} onChange={() => onChange(v)} />
           {l}
@@ -62,15 +79,15 @@ function YesNo({ value, onChange }) {
   );
 }
 
-function PersonalTab({ data, setData }) {
+function PersonalTab({ data, setData }: TabProps) {
   const { setUser, user } = useAuth();
-  const [f, setF] = useState(() => ({ ...data.profile.personal, dob: isoDate(data.profile.personal.dob), casteCertificateDate: isoDate(data.profile.personal.casteCertificateDate) }));
+  const [f, setF] = useState<Form>(() => ({ ...data.profile.personal, dob: isoDate(data.profile.personal.dob), casteCertificateDate: isoDate(data.profile.personal.casteCertificateDate) }));
   const [st, save] = useSave(setData);
-  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
+  const set = (k: string) => (v: unknown) => setF((x) => ({ ...x, [k]: (v as ChangeEvent<HTMLInputElement>)?.target ? (v as ChangeEvent<HTMLInputElement>).target.value : v }));
   async function submit(e: FormEvent) {
     e.preventDefault();
     const ok = await save(() => api.put('/profile/personal', f));
-    if (ok) setUser({ ...user, name: [f.firstName, f.middleName, f.surname].filter(Boolean).join(' '), dob: f.dob });
+    if (ok && user) setUser({ ...user, name: [f.firstName, f.middleName, f.surname].filter(Boolean).join(' '), dob: f.dob });
   }
   return (
     <form onSubmit={submit} className="space-y-4">
@@ -175,7 +192,7 @@ function PersonalTab({ data, setData }) {
   );
 }
 
-const ADDR_FIELDS = [
+const ADDR_FIELDS: [string, string, boolean?][] = [
   ['line1', 'House no. / Street', true],
   ['line2', 'Area / Landmark'],
   ['village', 'Village / City'],
@@ -185,7 +202,7 @@ const ADDR_FIELDS = [
   ['pincode', 'Pincode', true],
 ];
 
-function AddressFields({ value, onChange }) {
+function AddressFields({ value, onChange }: { value: Form; onChange: (v: Form) => void }) {
   return (
     <div className="grid gap-4 md:grid-cols-3">
       {ADDR_FIELDS.map(([k, l, req]) => (
@@ -197,11 +214,11 @@ function AddressFields({ value, onChange }) {
   );
 }
 
-function AddressTab({ data, setData }) {
+function AddressTab({ data, setData }: TabProps) {
   const a = data.profile.address || {};
-  const [corr, setCorr] = useState({ state: 'Gujarat', ...a.correspondence });
+  const [corr, setCorr] = useState<Form>({ state: 'Gujarat', ...a.correspondence });
   const [same, setSame] = useState(a.permanentSameAsCorrespondence ?? true);
-  const [perm, setPerm] = useState({ state: 'Gujarat', ...a.permanent });
+  const [perm, setPerm] = useState<Form>({ state: 'Gujarat', ...a.permanent });
   const [st, save] = useSave(setData);
   return (
     <form
@@ -233,9 +250,9 @@ function AddressTab({ data, setData }) {
 
 const emptyEdu = { level: '', courseName: '', subject: '', boardUniversity: '', institute: '', seatNo: '', passingMonth: '', passingYear: '', resultType: 'percentage', marksObtained: '', totalMarks: '', cgpa: '', grade: '', attempts: '' };
 
-function EducationForm({ initial, onCancel, onSubmit, st }) {
-  const [f, setF] = useState({ ...emptyEdu, ...initial });
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+function EducationForm({ initial, onCancel, onSubmit, st }: { initial?: Form | null; onCancel: () => void; onSubmit: (f: Form) => void; st: SaveState }) {
+  const [f, setF] = useState<Form>({ ...emptyEdu, ...initial });
+  const set = (k: string) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const pct = f.resultType === 'percentage' && Number(f.totalMarks) > 0 ? ((Number(f.marksObtained) / Number(f.totalMarks)) * 100).toFixed(2) : null;
   return (
     <form
@@ -328,11 +345,11 @@ function EducationForm({ initial, onCancel, onSubmit, st }) {
   );
 }
 
-function EducationTab({ data, setData, rules }) {
+function EducationTab({ data, setData, rules }: TabProps) {
   const [editing, setEditing] = useState<string | null>(null);
   const [st, save] = useSave(setData);
   const rows = data.profile.education || [];
-  async function submit(f) {
+  async function submit(f: Form) {
     const ok = await save(() => (editing === 'new' ? api.post('/profile/education', f) : api.put(`/profile/education/${editing}`, f)));
     if (ok) setEditing(null);
   }
@@ -383,10 +400,10 @@ function EducationTab({ data, setData, rules }) {
                           View ({Math.ceil(data.documents[e.marksheet].size / 1024)} KB)
                         </button>
                       )}
-                      <MarksheetUploader educationId={e._id} docMeta={e.marksheet && data.documents[e.marksheet]} rules={rules} onSaved={setData} />
+                      <MarksheetUploader educationId={e._id!} docMeta={e.marksheet ? data.documents[e.marksheet] : null} rules={rules} onSaved={setData} />
                     </td>
                     <td className="whitespace-nowrap">
-                      <button className="btn-secondary btn-sm mr-1" onClick={() => setEditing(e._id)}>
+                      <button className="btn-secondary btn-sm mr-1" onClick={() => setEditing(e._id ?? null)}>
                         Edit
                       </button>
                       <button className="btn-secondary btn-sm" onClick={() => window.confirm(`Remove ${EDU_LABELS[e.level ?? '']}?`) && save(() => api.delete(`/profile/education/${e._id}`), 'Removed')}>
@@ -413,13 +430,13 @@ function EducationTab({ data, setData, rules }) {
 
 const emptyExp = { employer: '', designation: '', employerType: 'private', fromDate: '', toDate: '', currentlyWorking: false, duties: '' };
 
-function ExperienceTab({ data, setData }) {
+function ExperienceTab({ data, setData }: TabProps) {
   const [editing, setEditing] = useState<string | null>(null);
-  const [f, setF] = useState(emptyExp);
+  const [f, setF] = useState<Form>(emptyExp);
   const [st, save] = useSave(setData);
   const rows = data.profile.experience || [];
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
-  function edit(row) {
+  const set = (k: string) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value });
+  function edit(row?: Experience) {
     setEditing(row?._id || 'new');
     setF(row ? { ...emptyExp, ...row, fromDate: isoDate(row.fromDate), toDate: isoDate(row.toDate) } : emptyExp);
   }
@@ -449,7 +466,7 @@ function ExperienceTab({ data, setData }) {
               <tr key={x._id}>
                 <td>
                   {x.employer}
-                  <div className="text-xs capitalize text-slate-500">{x.employerType.replace('_', '-')}</div>
+                  <div className="text-xs capitalize text-slate-500">{x.employerType?.replace('_', '-')}</div>
                 </td>
                 <td>{x.designation}</td>
                 <td>
@@ -508,7 +525,7 @@ function ExperienceTab({ data, setData }) {
           </div>
         </form>
       ) : (
-        <button className="btn-primary" onClick={() => edit(null)}>
+        <button className="btn-primary" onClick={() => edit()}>
           + Add experience
         </button>
       )}
@@ -516,15 +533,15 @@ function ExperienceTab({ data, setData }) {
   );
 }
 
-function DocumentsTab({ data, setData, rules }) {
+function DocumentsTab({ data, setData, rules }: TabProps) {
   const d = data.profile.documents || {};
   const [st, save] = useSave(setData);
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-600">Upload a recent photograph, your signature and your left thumb impression. Pick any JPG/PNG; it is cropped to the right shape and compressed automatically. These appear on your application form and call letter.</p>
       <div className="grid gap-4 md:grid-cols-3">
-        {['photo', 'signature', 'thumb'].map((k) => (
-          <ImageUploader key={k} kind={k} docId={d[k]} meta={d[k] && data.documents[d[k]]} rules={rules} onSaved={setData} />
+        {(['photo', 'signature', 'thumb'] as const).map((k) => (
+          <ImageUploader key={k} kind={k} docId={d[k]} meta={d[k] ? data.documents[d[k]] : null} rules={rules} onSaved={setData} />
         ))}
       </div>
       <div className="card space-y-2">
@@ -551,8 +568,8 @@ export default function Profile() {
   }, []);
   if (error) return <Alert>{error}</Alert>;
   if (!data) return <Spinner />;
-  const gapCount = (s) => data.gaps.filter((g) => g.section === s).length;
-  const Tab = { personal: PersonalTab, address: AddressTab, education: EducationTab, experience: ExperienceTab, documents: DocumentsTab }[tab];
+  const gapCount = (s: string) => data.gaps.filter((g) => g.section === s).length;
+  const Tab = ({ personal: PersonalTab, address: AddressTab, education: EducationTab, experience: ExperienceTab, documents: DocumentsTab } as Record<string, (p: TabProps) => ReactElement>)[tab];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">

@@ -58,8 +58,10 @@ export function createApp() {
   api.use(notFound);
   app.use('/api', api);
 
-  const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
-  if (env.nodeEnv === 'production' && fs.existsSync(path.join(clientDist, 'index.html'))) {
+  // src/app.ts in dev, dist/src/app.js when compiled.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const clientDist = [path.resolve(here, '../../client/dist'), path.resolve(here, '../../../client/dist')].find((d) => fs.existsSync(path.join(d, 'index.html'))) ?? '';
+  if (env.nodeEnv === 'production' && clientDist) {
     app.use(express.static(clientDist));
     app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
   } else {

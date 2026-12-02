@@ -1,6 +1,6 @@
 # ExamRegistrationSystem
 
-Online candidate registration for recruitment examinations, modelled on Gujarat's OJAS (ojas.gujarat.gov.in) flow. MERN stack: Express 5 + MongoDB (Mongoose) API, React 19 + Vite + Tailwind web app.
+Online candidate registration for recruitment examinations, modelled on Gujarat's OJAS (ojas.gujarat.gov.in) flow. Written in TypeScript end to end: Express 5 + MongoDB (Mongoose) API on Node, React 19 + Vite + Tailwind web app.
 
 ## Candidate flow
 1. **One Time Registration (OTR)**: name as per SSC, DOB, mobile, email, password, which gives an `OTR…` number. Sign in with the OTR number, email or mobile.
@@ -28,7 +28,7 @@ npm run dev:client                         # web :5173 (proxies /api)
 ```
 Demo logins (password `Demo@1234`): `admin@exam.test`, `candidate@exam.test` (complete profile). Create a real admin with `npm --prefix server run create:admin -- you@org.in 'StrongPass1' "Name"`.
 
-Checks: `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run build`.
+Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run build`. The server runs TypeScript directly with `tsx` in development; `npm run build` compiles it to `server/dist` for `npm start`.
 
 ## Deploy
 `JWT_SECRET=... docker compose up --build` serves API + built web app on :5000. Files (photo/sign/thumb/marksheets, all KB-sized) are stored in MongoDB, so no shared disk is needed.
