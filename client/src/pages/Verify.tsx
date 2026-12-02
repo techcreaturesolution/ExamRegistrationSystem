@@ -63,6 +63,20 @@ export default function Verify() {
           {res.rollNo && <Row label="Roll No.">{res.rollNo}</Row>}
           {res.examCenter && <Row label="Exam centre">{res.examCenter}</Row>}
           {res.exam.examDate && <Row label="Exam date">{fmtDate(res.exam.examDate)}</Row>}
+          {res.result && (
+            <>
+              <Row label="Result">{res.result.absent ? 'Absent' : res.result.qualified ? 'Qualified' : 'Not qualified'}</Row>
+              {!res.result.absent && (
+                <>
+                  <Row label="Score">{res.result.score}</Row>
+                  <Row label="Rank (overall / category)">
+                    {res.result.rank} / {res.result.categoryRank}
+                  </Row>
+                  <Row label="Cut-off">{res.result.cutoff}</Row>
+                </>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

@@ -170,9 +170,11 @@ r.post('/status', async (req, res) => {
 r.get('/verify/:code', async (req, res) => {
   const code = String(req.params.code).toUpperCase();
   const appNo = code.replace(/-[0-9A-F]{10}$/, '');
-  const app = await Application.findOne({ applicationNo: appNo }).populate<{ exam: ExamDoc }>('exam', 'advtNo title postName examDate callLetterReleased');
+  const app = await Application.findOne({ applicationNo: appNo }).populate<{ exam: ExamDoc }>('exam', 'advtNo title postName examDate callLetterReleased resultPublished cutoffs');
   if (!app || verifyCode(app).toUpperCase() !== code || app.status === 'draft') throw new HttpError(404, 'This document could not be verified. It may be forged or altered.');
   const p = app.snapshot?.personal || {};
+  // Lets a score card be checked against the published marks and ranks.
+  const r = await resultCard(app);
   res.json({
     valid: true,
     document: {
@@ -188,6 +190,7 @@ r.get('/verify/:code', async (req, res) => {
       rollNo: app.exam?.callLetterReleased ? app.rollNo : undefined,
       examCenter: app.exam?.callLetterReleased ? app.examCenter : undefined,
       exam: { advtNo: app.exam?.advtNo, title: app.exam?.title, postName: app.exam?.postName, examDate: app.exam?.examDate },
+      result: r ? { absent: r.absent, score: r.score, rank: r.rank, categoryRank: r.categoryRank, qualified: r.qualified, cutoff: r.cutoff } : undefined,
     },
   });
 });

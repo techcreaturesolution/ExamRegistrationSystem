@@ -374,6 +374,7 @@ export interface VerifiedDocument {
   rollNo?: string;
   examCenter?: string;
   exam: Partial<Pick<Exam, 'advtNo' | 'title' | 'postName' | 'examDate'>>;
+  result?: { absent?: boolean; score?: number; rank?: number; categoryRank?: number; qualified?: boolean; cutoff?: number };
 }
 
 export interface ApplicationDetail {
