@@ -5,6 +5,7 @@ import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES } fr
 import { Exam } from '../models/Exam.js';
 import { Profile } from '../models/Profile.js';
 import { User } from '../models/User.js';
+import feeRoutes from './adminFees.js';
 import { profileGaps } from '../services/profile.js';
 import { toCsv } from '../utils/csv.js';
 import { HttpError } from '../utils/httpError.js';
@@ -12,6 +13,7 @@ import { HttpError } from '../utils/httpError.js';
 const r = Router();
 const optDate = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.date().optional());
 const money = z.coerce.number().min(0).default(0);
+r.use(feeRoutes);
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const examSchema = z

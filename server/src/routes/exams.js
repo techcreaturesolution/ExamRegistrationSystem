@@ -6,7 +6,9 @@ import { Exam } from '../models/Exam.js';
 import { User } from '../models/User.js';
 import { publicRules } from '../services/files.js';
 import { mailProvider } from '../services/mail.js';
-import { paymentProvider } from '../services/payments.js';
+import { GATEWAY_LABELS } from '../services/gateways.js';
+import { enabledGateways, paymentProvider } from '../services/payments.js';
+import { verifyCode } from '../services/pdf.js';
 import { smsProvider } from '../services/sms.js';
 import { HttpError } from '../utils/httpError.js';
 import { env } from '../config/env.js';
@@ -15,7 +17,7 @@ const r = Router();
 
 export const PUBLIC_EXAM_FIELDS = '-__v';
 
-r.get('/meta', (_req, res) => res.json({ orgName: env.orgName, categories: CATEGORIES.map((c) => ({ code: c, label: CATEGORY_LABELS[c] })), eduLevels: EDU_LEVELS.map((l) => ({ code: l, label: EDU_LABELS[l] })), uploadRules: publicRules(), features: { otpChannels: env.otp.channels, payment: paymentProvider(), sms: smsProvider(), mail: mailProvider() } }));
+r.get('/meta', (_req, res) => res.json({ orgName: env.orgName, categories: CATEGORIES.map((c) => ({ code: c, label: CATEGORY_LABELS[c] })), eduLevels: EDU_LEVELS.map((l) => ({ code: l, label: EDU_LABELS[l] })), uploadRules: publicRules(), features: { otpChannels: env.otp.channels, payment: paymentProvider(), gateways: enabledGateways().map((code) => ({ code, label: GATEWAY_LABELS[code] })), sms: smsProvider(), mail: mailProvider() } }));
 
 r.get('/exams', async (req, res) => {
   const filter = { status: { $in: ['published', 'closed'] } };
@@ -51,6 +53,32 @@ r.post('/status', async (req, res) => {
       candidateName: user.name,
       registrationNo: user.registrationNo,
       exam: app.exam,
+    },
+  });
+});
+
+// QR check printed on every PDF: shows what the board has on record, so a tampered print can be spotted.
+r.get('/verify/:code', async (req, res) => {
+  const code = String(req.params.code).toUpperCase();
+  const appNo = code.replace(/-[0-9A-F]{10}$/, '');
+  const app = await Application.findOne({ applicationNo: appNo }).populate('exam', 'advtNo title postName examDate callLetterReleased');
+  if (!app || verifyCode(app).toUpperCase() !== code || app.status === 'draft') throw new HttpError(404, 'This document could not be verified. It may be forged or altered.');
+  const p = app.snapshot?.personal || {};
+  res.json({
+    valid: true,
+    document: {
+      applicationNo: app.applicationNo,
+      confirmationNo: app.confirmationNo,
+      candidateName: [p.surname, p.firstName, p.middleName].filter(Boolean).join(' '),
+      dob: p.dob,
+      category: app.category,
+      status: app.status,
+      feeStatus: app.feeStatus,
+      feeAmount: app.feeAmount,
+      paymentRef: app.feeStatus === 'paid' ? app.paymentRef : undefined,
+      rollNo: app.exam?.callLetterReleased ? app.rollNo : undefined,
+      examCenter: app.exam?.callLetterReleased ? app.examCenter : undefined,
+      exam: { advtNo: app.exam?.advtNo, title: app.exam?.title, postName: app.exam?.postName, examDate: app.exam?.examDate },
     },
   });
 });

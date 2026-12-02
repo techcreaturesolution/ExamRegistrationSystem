@@ -62,6 +62,19 @@ export const env = {
     keySecret: process.env.RAZORPAY_KEY_SECRET || '',
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
   },
+  payu: {
+    key: process.env.PAYU_KEY || '',
+    salt: process.env.PAYU_SALT || '',
+    test: bool(process.env.PAYU_TEST_MODE, true),
+  },
+  ccavenue: {
+    merchantId: process.env.CCAVENUE_MERCHANT_ID || '',
+    accessCode: process.env.CCAVENUE_ACCESS_CODE || '',
+    workingKey: process.env.CCAVENUE_WORKING_KEY || '',
+    test: bool(process.env.CCAVENUE_TEST_MODE, true),
+  },
+  // Public base URL of the API (gateway return URLs). Defaults to PUBLIC_URL, which proxies /api in dev and production.
+  apiPublicUrl: (process.env.API_PUBLIC_URL || process.env.PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, ''),
   // Demo payments/OTP codes are shown on screen when no provider keys are set (never in production).
   demoMode: (process.env.NODE_ENV || 'development') !== 'production' && bool(process.env.DEMO_MODE, true),
 };

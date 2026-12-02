@@ -1,6 +1,5 @@
-import { Application } from '../models/Application.js';
 import { Payment } from '../models/Payment.js';
-import { completePayment, webhookSignatureValid } from '../services/payments.js';
+import { completePayment, markRefunded, webhookSignatureValid } from '../services/payments.js';
 
 /** Razorpay webhook (needs the raw body). Configure events payment.captured, order.paid, payment.failed, refund.processed. */
 export async function razorpayWebhook(req, res) {
@@ -21,13 +20,8 @@ export async function razorpayWebhook(req, res) {
       await payment.save();
     } else if (event.event === 'refund.processed' && payment.status !== 'failed' && (!payment.paymentId || payment.paymentId === entity.id) && entity.amount_refunded >= entity.amount) {
       // Fully refunded: the fee is due again (verified applications are left for staff to review).
-      // Application first, so a retried webhook still reverts it if this step failed last time.
-      await Application.updateOne(
-        { _id: payment.application, feeStatus: 'paid', paymentMode: 'online', paymentRef: entity.id, status: { $ne: 'verified' } },
-        { feeStatus: 'pending', $unset: { paymentMode: 1, paymentRef: 1, paidAt: 1 } },
-      );
-      payment.set({ status: 'refunded', paymentId: entity.id });
-      await payment.save();
+      payment.set({ paymentId: entity.id });
+      await markRefunded(payment, { refundId: event.payload?.refund?.entity?.id });
     }
   }
   res.json({ ok: true });

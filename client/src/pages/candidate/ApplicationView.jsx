@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Row, Spinner } from '../../components/ui.jsx';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, downloadFile, errorMessage } from '../../lib/api.js';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format.js';
 import { useMeta } from '../../lib/meta.js';
 
@@ -16,6 +16,36 @@ function loadRazorpay() {
   });
 }
 
+/** PayU / CCAvenue: the browser posts a signed form to the gateway's hosted page. */
+function submitRedirect({ url, fields }) {
+  const f = document.createElement('form');
+  f.method = 'POST';
+  f.action = url;
+  for (const [k, v] of Object.entries(fields)) {
+    const i = document.createElement('input');
+    i.type = 'hidden';
+    i.name = k;
+    i.value = v ?? '';
+    f.appendChild(i);
+  }
+  document.body.appendChild(f);
+  f.submit();
+}
+
+const RETURN_MSG = {
+  success: ['success', 'Fee paid successfully. A receipt has been sent to your email / mobile.'],
+  failed: ['error', 'Payment failed. No fee was recorded; you can try again or pay with the challan.'],
+  cancelled: ['warn', 'Payment was cancelled.'],
+  invalid: ['error', 'The payment response could not be verified. If money was deducted, use "Re-check status" below.'],
+};
+
+const PDFS = [
+  ['application', 'Application form'],
+  ['challan', 'Fee challan'],
+  ['receipt', 'Fee receipt'],
+  ['call-letter', 'Call letter'],
+];
+
 export default function ApplicationView() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -24,12 +54,20 @@ export default function ApplicationView() {
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [paidMsg, setPaidMsg] = useState('');
+  const [payments, setPayments] = useState([]);
+  const [gateway, setGateway] = useState('');
+  const [params, setParams] = useSearchParams();
+  const returned = RETURN_MSG[params.get('payment')];
   const meta = useMeta();
+  const gateways = meta?.features?.gateways || [];
   const load = useCallback(
     () =>
       api
         .get(`/applications/${id}`)
-        .then((r) => setData(r.data))
+        .then((r) => {
+          setData(r.data);
+          if (r.data.application.status !== 'draft') api.get(`/applications/${id}/payments`).then((p) => setPayments(p.data.payments));
+        })
         .catch((e) => setError(errorMessage(e))),
     [id],
   );
@@ -50,7 +88,8 @@ export default function ApplicationView() {
   }
 
   async function payOnline() {
-    const { data: o } = await api.post(`/applications/${id}/payment/order`);
+    const { data: o } = await api.post(`/applications/${id}/payment/order`, { provider: gateway || gateways[0]?.code });
+    if (o.redirect) return submitRedirect(o.redirect);
     const verify = async (body) => {
       await api.post(`/applications/${id}/payment/verify`, { orderId: o.orderId, ...body });
       setPaidMsg('Fee paid successfully. A receipt has been sent to your email / mobile.');
@@ -122,6 +161,16 @@ export default function ApplicationView() {
 
       <Alert>{error}</Alert>
       <Alert kind="success">{paidMsg}</Alert>
+      {returned && (
+        <div className="flex items-start gap-2">
+          <div className="flex-1">
+            <Alert kind={returned[0]}>{returned[1]}</Alert>
+          </div>
+          <button className="btn-secondary" onClick={() => setParams({}, { replace: true })}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {a.status === 'draft' && live && (
         <div className="card space-y-3">
@@ -186,7 +235,14 @@ export default function ApplicationView() {
 
       {a.status !== 'draft' && (
         <div className="card space-y-3">
-          <div className="h2">Print</div>
+          <div className="h2">Print / download</div>
+          <div className="flex flex-wrap gap-2">
+            {PDFS.filter(([k]) => (k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'call-letter' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
+              <button key={k} className="btn-secondary" disabled={busy} onClick={() => act(() => downloadFile(`/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`))}>
+                ⬇ {label} (PDF)
+              </button>
+            ))}
+          </div>
           <div className="flex flex-wrap gap-2">
             <Link className="btn-primary" to={`/print/application/${a._id}`}>
               Print application
@@ -207,13 +263,65 @@ export default function ApplicationView() {
               <div className="text-sm">
                 Fee of <b>{inr(a.feeAmount)}</b> is due{exam.feeLastDate ? ` by ${fmtDate(exam.feeLastDate)}` : ''}. Pay online (UPI, card, net banking), or print the challan and pay at the bank / post office. The application is verified after the fee is received.
               </div>
-              {meta?.features?.payment ? (
-                <button className="btn-success" disabled={busy} onClick={() => act(payOnline)}>
-                  Pay {inr(a.feeAmount)} online{meta.features.payment === 'demo' ? ' (demo)' : ''}
-                </button>
+              {gateways.length ? (
+                <div className="space-y-2">
+                  {gateways.length > 1 && (
+                    <div className="flex flex-wrap gap-4 text-sm">
+                      {gateways.map((g) => (
+                        <label key={g.code} className="flex items-center gap-1">
+                          <input type="radio" name="gateway" checked={(gateway || gateways[0].code) === g.code} onChange={() => setGateway(g.code)} />
+                          {g.label}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <button className="btn-success" disabled={busy} onClick={() => act(payOnline)}>
+                    Pay {inr(a.feeAmount)} online{gateways.length === 1 ? ` via ${gateways[0].label}` : ''}
+                  </button>
+                </div>
               ) : (
                 <div className="text-xs text-slate-600">Online payment is not available; use the challan.</div>
               )}
+            </div>
+          )}
+          {payments.length > 0 && (
+            <div className="overflow-x-auto">
+              <div className="mb-1 text-sm font-semibold">Online payment attempts</div>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Gateway</th>
+                    <th>Order ID</th>
+                    <th>Transaction ID</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {payments.map((p) => (
+                    <tr key={p._id}>
+                      <td>{fmtDateTime(p.createdAt)}</td>
+                      <td>{p.provider}</td>
+                      <td className="font-mono text-xs">{p.orderId}</td>
+                      <td className="font-mono text-xs">{p.paymentId || '—'}</td>
+                      <td>{inr(p.amount)}</td>
+                      <td>
+                        <Badge status={p.status} label={p.status} />
+                        {p.error && <div className="text-xs text-red-600">{p.error}</div>}
+                      </td>
+                      <td>
+                        {['created', 'failed'].includes(p.status) && p.provider !== 'demo' && (
+                          <button className="btn-secondary !px-2 !py-1 text-xs" disabled={busy} onClick={() => act(async () => (await api.post(`/applications/${id}/payment/${p.orderId}/recheck`), load()))}>
+                            Re-check status
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

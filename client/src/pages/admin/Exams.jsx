@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui.jsx';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, downloadFile, errorMessage } from '../../lib/api.js';
 import { fmtDate } from '../../lib/format.js';
 
 export default function Exams() {
@@ -102,6 +102,15 @@ export default function Exams() {
                       )}
                       <button className="btn-secondary btn-sm" onClick={() => assignRolls(e)}>
                         Assign roll nos.
+                      </button>
+                      <button
+                        className="btn-secondary btn-sm"
+                        onClick={() => {
+                          const center = window.prompt('Bulk call-letter PDF. Exam centre (leave blank for all centres):', '');
+                          if (center !== null) act(() => downloadFile(`/admin/exams/${e._id}/call-letters.pdf${center ? `?center=${encodeURIComponent(center)}` : ''}`, `call-letters-${e.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).then(() => ({ data: {} })), 'Call letters downloaded');
+                        }}
+                      >
+                        ⬇ Call letters PDF
                       </button>
                       <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { callLetterReleased: !e.callLetterReleased }), e.callLetterReleased ? 'Call letters withdrawn' : 'Call letters released')}>
                         {e.callLetterReleased ? 'Withdraw call letters' : 'Release call letters'}
