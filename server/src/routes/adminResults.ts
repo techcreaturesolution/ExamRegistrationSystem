@@ -67,9 +67,20 @@ r.patch('/exams/:id/result-settings', perm, async (req, res) => {
     .refine((b) => !b.objectionStart || !b.objectionEnd || b.objectionEnd >= b.objectionStart, { message: 'Objection end must be on or after the start', path: ['objectionEnd'] })
     .parse(req.body);
   if (['questionCount', 'marksPerQuestion', 'negativeMarks', 'normalisation', 'cutoffs'].some((k) => k in body)) notPublished(exam);
+  if (body.questionCount !== undefined && body.questionCount !== exam.questionCount) {
+    const key = await AnswerKey.findOne({ exam: exam._id, answers: { $ne: [] } }).select('answers');
+    if (key && key.answers.length !== body.questionCount) throw new HttpError(400, `The answer key has ${key.answers.length} questions; change the key before the question count`);
+  }
   const before = exam.toObject();
   exam.set(body);
   await exam.save();
+  // Ranks from older scoring settings must be computed again before publishing.
+  const scoring = ['questionCount', 'marksPerQuestion', 'negativeMarks', 'normalisation', 'cutoffs'] as const;
+  const norm = (v: unknown) => (v && typeof v === 'object' ? CATEGORIES.map((c) => Number((v as Record<string, unknown>)[c] || 0)) : (v ?? null));
+  const after = exam.toObject();
+  if (scoring.some((k) => k in body && JSON.stringify(norm(before[k])) !== JSON.stringify(norm(after[k])))) {
+    await Result.updateMany({ exam: exam._id }, { $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1 } });
+  }
   await audit(req, { action: 'results.settings', entity: 'exam', entityId: exam._id, summary: `Result settings for ${exam.advtNo}`, changes: diff(before, exam.toObject(), Object.keys(body)) });
   res.json({ exam });
 });
@@ -238,6 +249,7 @@ r.post('/exams/:id/results/publish', perm, async (req, res) => {
   const exam = await examOr404(req);
   const { published } = z.object({ published: z.boolean() }).parse(req.body);
   if (published && !(await Result.exists({ exam: exam._id, rank: { $gt: 0 } }))) throw new HttpError(400, 'Upload scores and compute results first');
+  if (published && (await Result.exists({ exam: exam._id, absent: false, rank: { $exists: false } }))) throw new HttpError(400, 'Some scores were uploaded or settings changed after the last computation; compute results again first');
   exam.set({ resultPublished: published, resultPublishedAt: published ? new Date() : undefined });
   await exam.save();
   await audit(req, { action: published ? 'results.publish' : 'results.withdraw', entity: 'exam', entityId: exam._id, summary: `Result ${published ? 'published' : 'withdrawn'} for ${exam.advtNo}` });
