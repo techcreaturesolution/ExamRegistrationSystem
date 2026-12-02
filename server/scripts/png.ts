@@ -5,12 +5,12 @@ const crcTable = Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c >>> 0;
 });
-const crc32 = (buf) => {
+const crc32 = (buf: Buffer): number => {
   let c = 0xffffffff;
   for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 };
-const chunk = (type, data) => {
+const chunk = (type: string, data: Buffer): Buffer => {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length);
   const td = Buffer.concat([Buffer.from(type), data]);
@@ -20,7 +20,7 @@ const chunk = (type, data) => {
 };
 
 /** Tiny RGB PNG encoder for demo/test images; pixel(x, y) returns [r, g, b]. */
-export function makePng(width, height, pixel = () => [200, 200, 200]) {
+export function makePng(width: number, height: number, pixel: (x: number, y: number) => number[] = () => [200, 200, 200]): Buffer {
   const raw = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y += 1) {
     const row = y * (width * 3 + 1);

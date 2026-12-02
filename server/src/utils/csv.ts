@@ -19,16 +19,27 @@ export function parseCsv(text: string): string[][] {
   for (let i = 0; i < s.length; i += 1) {
     const c = s[i];
     if (q) {
-      if (c === '"' && s[i + 1] === '"') (f += '"'), (i += 1);
-      else if (c === '"') q = false;
+      if (c === '"' && s[i + 1] === '"') {
+        f += '"';
+        i += 1;
+      } else if (c === '"') q = false;
       else f += c;
     } else if (c === '"') q = true;
-    else if (c === ',') row.push(f), (f = '');
+    else if (c === ',') {
+      row.push(f);
+      f = '';
+    }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && s[i + 1] === '\n') i += 1;
-      row.push(f), rows.push(row), (row = []), (f = '');
+      row.push(f);
+      rows.push(row);
+      row = [];
+      f = '';
     } else f += c;
   }
-  if (f || row.length) row.push(f), rows.push(row);
+  if (f || row.length) {
+    row.push(f);
+    rows.push(row);
+  }
   return rows.filter((r) => r.some((x) => x.trim()));
 }

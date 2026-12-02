@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import mongoose from 'mongoose';
+import mongoose, { type Types } from 'mongoose';
 import { pathToFileURL } from 'node:url';
 import { env } from '../src/config/env.js';
 import { Application } from '../src/models/Application.js';
@@ -19,7 +19,7 @@ export const CANDIDATE_EMAIL = 'candidate@exam.test';
 
 const day = 24 * 60 * 60 * 1000;
 
-async function saveDoc(owner, kind) {
+async function saveDoc(owner: Types.ObjectId, kind: keyof typeof demoImages) {
   const buffer = demoImages[kind]();
   return Document.create({ owner, kind, originalName: `${kind}.${kind === 'marksheet' ? 'pdf' : 'png'}`, data: buffer, ...inspectUpload(kind, { buffer }) });
 }
@@ -35,7 +35,7 @@ export async function seedDemo() {
   const cand = new User({ role: ROLES.CANDIDATE, registrationNo: await newRegistrationNo(), name: 'Rahul Kumar Patel', email: CANDIDATE_EMAIL, mobile: '9876543210', dob });
   await cand.setPassword(DEMO_PASSWORD);
   await cand.save();
-  const [photo, signature, thumb, ssc, hsc, grad] = await Promise.all(['photo', 'signature', 'thumb', 'marksheet', 'marksheet', 'marksheet'].map((k) => saveDoc(cand._id, k)));
+  const [photo, signature, thumb, ssc, hsc, grad] = await Promise.all((['photo', 'signature', 'thumb', 'marksheet', 'marksheet', 'marksheet'] as const).map((k) => saveDoc(cand._id, k)));
   const addr = { line1: '12, Shanti Nagar Society', line2: 'Near Bus Stand', village: 'Kalol', taluka: 'Kalol', district: 'Gandhinagar', state: 'Gujarat', pincode: '382721' };
   await Profile.create({
     user: cand._id,
