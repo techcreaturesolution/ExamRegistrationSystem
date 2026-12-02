@@ -34,17 +34,26 @@ export async function issueOtp({ purpose, channel, target, sendTo = target }) {
   return { channel, sentTo: maskTarget(channel, sendTo), ...(ready ? {} : { devCode: code }) };
 }
 
-/** Checks and consumes an OTP (latest one when channel is omitted); throws a 400 with a clear message otherwise. */
-export async function verifyOtp({ purpose, channel, target, code }) {
+/**
+ * Checks an OTP (latest one when channel is omitted) and returns its record; throws a 400 with a clear message otherwise.
+ * Every check counts as an attempt (atomically, so parallel guesses cannot exceed the limit). Consume with `consumeOtps`.
+ */
+export async function checkOtp({ purpose, channel, target, code }) {
   const label = channel === 'sms' ? 'Mobile' : channel === 'email' ? 'Email' : 'The';
-  const o = await Otp.findOne({ purpose, target, ...(channel ? { channel } : {}) }).sort({ updatedAt: -1 });
-  if (!o || o.expiresAt < new Date()) throw new HttpError(400, `${label} OTP has expired or was not requested. Request a new OTP.`);
-  if (o.attempts >= env.otp.maxAttempts) throw new HttpError(400, `Too many wrong attempts for ${channel ? `the ${label.toLowerCase()}` : 'this'} OTP. Request a new OTP.`);
+  const latest = await Otp.findOne({ purpose, target, ...(channel ? { channel } : {}) }).sort({ updatedAt: -1 });
+  if (!latest || latest.expiresAt < new Date()) throw new HttpError(400, `${label} OTP has expired or was not requested. Request a new OTP.`);
+  const o = await Otp.findOneAndUpdate({ _id: latest._id, attempts: { $lt: env.otp.maxAttempts } }, { $inc: { attempts: 1 } }, { returnDocument: 'after' });
+  if (!o) throw new HttpError(400, `Too many wrong attempts for ${channel ? `the ${label.toLowerCase()}` : 'this'} OTP. Request a new OTP.`);
   const ok = typeof code === 'string' && crypto.timingSafeEqual(Buffer.from(hash(o, code.trim())), Buffer.from(o.codeHash));
-  if (!ok) {
-    o.attempts += 1;
-    await o.save();
-    throw new HttpError(400, `${label} OTP is incorrect`);
-  }
-  await o.deleteOne();
+  if (!ok) throw new HttpError(400, `${label} OTP is incorrect`);
+  return o;
+}
+
+export async function consumeOtps(otps) {
+  const { deletedCount } = await Otp.deleteMany({ _id: { $in: otps.map((o) => o._id) } });
+  if (deletedCount !== otps.length) throw new HttpError(400, 'OTP was already used. Request a new OTP.');
+}
+
+export async function verifyOtp(args) {
+  await consumeOtps([await checkOtp(args)]);
 }

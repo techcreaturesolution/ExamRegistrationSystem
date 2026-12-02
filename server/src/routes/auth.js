@@ -9,7 +9,7 @@ import { Profile } from '../models/Profile.js';
 import { User } from '../models/User.js';
 import { mailEnabled } from '../services/mail.js';
 import { notify } from '../services/notify.js';
-import { issueOtp, verifyOtp } from '../services/otp.js';
+import { checkOtp, consumeOtps, issueOtp, verifyOtp } from '../services/otp.js';
 import { smsEnabled } from '../services/sms.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -68,7 +68,9 @@ r.post('/register', authLimiter, async (req, res) => {
   for (const channel of env.otp.channels) {
     if (!codes[channel]) throw new HttpError(400, `Enter the OTP sent to your ${channel === 'sms' ? 'mobile' : 'email'}`);
   }
-  for (const channel of env.otp.channels) await verifyOtp({ purpose: 'register', channel, target: otpTarget[channel](body), code: codes[channel] });
+  const otps = [];
+  for (const channel of env.otp.channels) otps.push(await checkOtp({ purpose: 'register', channel, target: otpTarget[channel](body), code: codes[channel] }));
+  await consumeOtps(otps);
   const now = new Date();
   const user = new User({
     role: ROLES.CANDIDATE,

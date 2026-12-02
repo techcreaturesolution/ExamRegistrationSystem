@@ -73,6 +73,8 @@ test('full candidate journey: register → profile → uploads → apply → con
   const wrongOtp = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms === '000000' ? '111111' : '000000', emailOtp: code.email });
   assert.equal(wrongOtp.status, 400);
   assert.match(wrongOtp.data.error, /Mobile OTP is incorrect/);
+  const wrongEmail = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email === '000000' ? '111111' : '000000' });
+  assert.match(wrongEmail.data.error, /Email OTP is incorrect/, 'valid mobile OTP is kept');
   const reg = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email });
   assert.equal(reg.status, 201, JSON.stringify(reg.data));
   assert.equal(reg.data.user.mobileVerified, true);
