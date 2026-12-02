@@ -236,6 +236,7 @@ test('online fee payment: demo checkout and Razorpay signature/webhook', async (
   assert.equal(order.status, 201);
   assert.equal(order.data.provider, 'demo');
   assert.equal(order.data.amount, conf.data.application.feeAmount * 100);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).data.orderId, order.data.orderId, 'open order is reused');
   const otherTok = await login(ADMIN_EMAIL);
   assert.equal((await call(otherTok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId })).status, 403);
   const paid = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId });

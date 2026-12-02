@@ -27,6 +27,9 @@ export function assertPayable(app) {
 export async function createOrder(app) {
   const provider = paymentProvider();
   if (!provider) throw new HttpError(503, 'Online payment is not available. Pay with the printed challan.');
+  // One open order per application: a Razorpay order can be paid only once, so reopening checkout cannot double-charge.
+  const open = await Payment.findOne({ application: app._id, provider, status: 'created', amount: app.feeAmount }).sort({ createdAt: -1 });
+  if (open) return open;
   let orderId;
   if (provider === 'razorpay') {
     const auth = Buffer.from(`${env.razorpay.keyId}:${env.razorpay.keySecret}`).toString('base64');
