@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Field } from './ui';
 import { useT } from '../lib/i18n';
 import type { Answer, Exam } from '../lib/types';
@@ -20,6 +21,42 @@ export function missingChoices(exam: Exam, c: Choices): string[] {
     if (q.required && (v === undefined || v === '')) out.push(`Answer: ${q.label}`);
   }
   return out;
+}
+
+/** Text input that saves on blur or after a pause, so each keystroke does not trigger a save. */
+function LazyInput({ value, onCommit, type = 'text', disabled }: { value: string; onCommit: (v: string) => void; type?: string; disabled?: boolean }) {
+  const [v, setV] = useState(value);
+  const focused = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!focused.current) setV(value);
+  }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const commit = (x: string) => {
+    clearTimeout(timer.current);
+    if (x.trim() !== value.trim()) onCommit(x.trim());
+  };
+  return (
+    <input
+      className="input"
+      type={type}
+      maxLength={500}
+      value={v}
+      disabled={disabled}
+      onFocus={() => (focused.current = true)}
+      onBlur={() => {
+        focused.current = false;
+        commit(v);
+      }}
+      onChange={(e) => {
+        const x = e.target.value;
+        setV(x);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => commit(x), 1000);
+      }}
+    />
+  );
 }
 
 export function ApplicationChoices({ exam, value, onChange, disabled }: { exam: Exam; value: Choices; onChange: (patch: Choices) => void; disabled?: boolean }) {
@@ -87,9 +124,9 @@ export function ApplicationChoices({ exam, value, onChange, disabled }: { exam: 
                 ))}
               </select>
             ) : q.type === 'number' ? (
-              <input className="input" type="number" value={v === undefined ? '' : String(v)} disabled={disabled} onChange={(e) => setAnswer(q.key, e.target.value === '' ? undefined : Number(e.target.value))} />
+              <LazyInput type="number" value={v === undefined ? '' : String(v)} disabled={disabled} onCommit={(x) => setAnswer(q.key, x === '' ? undefined : Number(x))} />
             ) : (
-              <input className="input" value={String(v ?? '')} maxLength={500} disabled={disabled} onChange={(e) => setAnswer(q.key, e.target.value)} />
+              <LazyInput value={String(v ?? '')} disabled={disabled} onCommit={(x) => setAnswer(q.key, x)} />
             )}
           </Field>
         );

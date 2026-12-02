@@ -245,7 +245,7 @@ export default function ApplicationView() {
               </Link>
             </Alert>
           )}
-          <ApplicationChoices exam={exam} value={a} onChange={choose} disabled={busy} />
+          <ApplicationChoices exam={exam} value={a} onChange={choose} />
           {missing.length > 0 && <Alert kind="warn">Still needed: {missing.join('; ')}</Alert>}
           <p className="text-sm text-slate-600">
             Check your{' '}
