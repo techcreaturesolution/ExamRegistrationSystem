@@ -1,10 +1,13 @@
 import mongoose from 'mongoose';
-import { CATEGORIES, EDU_LEVELS, EXAM_STATUS } from './constants.js';
+import { CATEGORIES, EDU_LEVELS, EXAM_STATUS, QUESTION_TYPES } from './constants.js';
 
 const amount = { type: Number, default: 0, min: 0 };
 const perCategory = { GEN: amount, SC: amount, ST: amount, SEBC: amount, EWS: amount } satisfies Record<(typeof CATEGORIES)[number], typeof amount>;
 const feeSchema = new mongoose.Schema(perCategory, { _id: false });
-const relaxSchema = new mongoose.Schema({ ...perCategory, female: amount, pwd: amount, exServiceman: amount }, { _id: false });
+const relaxSchema = new mongoose.Schema({ ...perCategory, female: amount, pwd: amount, exServiceman: amount, widow: amount, govtEmployee: amount }, { _id: false });
+const postSchema = new mongoose.Schema({ code: { type: String, required: true, trim: true }, name: { type: String, required: true, trim: true }, vacancies: { type: Number, default: 0 } }, { _id: false });
+// Advertisement-specific questions answered on the application form.
+const questionSchema = new mongoose.Schema({ key: { type: String, required: true }, label: { type: String, required: true }, type: { type: String, enum: QUESTION_TYPES, default: 'text' }, options: [String], required: { type: Boolean, default: false } }, { _id: false });
 
 const examSchema = new mongoose.Schema(
   {
@@ -29,6 +32,19 @@ const examSchema = new mongoose.Schema(
     minPercentage: { type: Number, default: 0 },
     domicileRequired: { type: Boolean, default: false },
     examCenters: [String],
+    posts: [postSchema],
+    questions: [questionSchema],
+    mediums: [String],
+    // Confirmed applications can be corrected until this date (defaults to the last date to apply).
+    correctionEnd: Date,
+    // Fee can still be paid after feeLastDate, with this extra amount, until lateFeeLastDate.
+    lateFee: { type: Number, default: 0, min: 0 },
+    lateFeeLastDate: Date,
+    // Reserved-category / NCL certificates must be issued on or after this date.
+    certificateValidFrom: Date,
+    // Candidates must confirm they will appear before this date; roll numbers go only to those who did.
+    consentRequired: { type: Boolean, default: false },
+    consentEnd: Date,
     notificationUrl: String,
     status: { type: String, enum: EXAM_STATUS, default: 'draft', index: true },
     callLetterReleased: { type: Boolean, default: false },
