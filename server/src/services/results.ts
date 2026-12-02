@@ -89,6 +89,8 @@ export async function computeResults(exam: ExamDoc) {
   const needsKey = results.some((r) => r.responses && !r.absent);
   const key = needsKey ? await AnswerKey.findOne({ exam: exam._id, stage: 'final', publishedAt: { $exists: true } }) : null;
   if (needsKey && !key) throw new HttpError(400, 'Publish the final answer key before computing results from responses');
+  const short = key ? results.filter((r) => !r.absent && r.responses && parseResponses(r.responses).length !== key.answers.length) : [];
+  if (short.length) throw new HttpError(400, `${short.length} candidate(s) have responses that do not match the ${key!.answers.length}-question key (e.g. ${short[0].rollNo}); upload them again`);
   for (const r of results) {
     if (r.absent || !r.responses || !key) continue;
     r.set(scoreResponses(parseResponses(r.responses), key.answers, exam.marksPerQuestion ?? 1, exam.negativeMarks ?? 0));
