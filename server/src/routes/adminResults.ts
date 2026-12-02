@@ -68,8 +68,9 @@ r.patch('/exams/:id/result-settings', perm, async (req, res) => {
     .parse(req.body);
   if (['questionCount', 'marksPerQuestion', 'negativeMarks', 'normalisation', 'cutoffs'].some((k) => k in body)) notPublished(exam);
   if (body.questionCount !== undefined && body.questionCount !== exam.questionCount) {
-    const key = await AnswerKey.findOne({ exam: exam._id, answers: { $ne: [] } }).select('answers');
-    if (key && key.answers.length !== body.questionCount) throw new HttpError(400, `The answer key has ${key.answers.length} questions; change the key before the question count`);
+    // Drafts can be replaced after the count changes; a published key fixes the count.
+    const key = await AnswerKey.findOne({ exam: exam._id, publishedAt: { $exists: true } }).select('answers');
+    if (key && key.answers.length !== body.questionCount) throw new HttpError(400, `The published answer key has ${key.answers.length} questions`);
   }
   const before = exam.toObject();
   exam.set(body);
@@ -112,6 +113,7 @@ r.post('/exams/:id/answer-key/:stage/publish', perm, async (req, res) => {
     const open = await Objection.countDocuments({ exam: exam._id, status: 'pending', feeStatus: { $in: ['paid', 'not_required'] } });
     if (open) throw new HttpError(400, `${open} objection(s) are still undecided`);
   }
+  if (exam.questionCount && key.answers.length !== exam.questionCount) throw new HttpError(400, `The ${stage} key has ${key.answers.length} answers but the exam has ${exam.questionCount} questions; save it again`);
   key.set({ publishedAt: new Date(), publishedBy: req.user._id });
   await key.save();
   await audit(req, { action: `answerKey.${stage}.publish`, entity: 'exam', entityId: exam._id, summary: `${stage} answer key published for ${exam.advtNo}` });
