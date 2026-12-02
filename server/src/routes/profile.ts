@@ -80,6 +80,7 @@ r.put('/personal', async (req, res) => {
   if (idIsAadhaar) personal.idProofNumber = `XXXX XXXX ${idDigits.slice(-4)}`;
   if (aadhaarField && idIsAadhaar && aadhaarField !== idDigits) throw new HttpError(400, 'The Aadhaar number and the ID proof number differ');
   const aadhaar = aadhaarField || (idIsAadhaar ? idDigits : '');
+  if (aadhaar && (/aadhaar/i.test(personal.idProofType || '') || /^XXXX XXXX \d{4}$/.test(personal.idProofNumber || ''))) personal.idProofNumber = `XXXX XXXX ${aadhaar.slice(-4)}`;
   if (aadhaar) {
     const h = aadhaarHash(aadhaar);
     if (await Profile.exists({ aadhaarHash: h, _id: { $ne: profile._id } })) throw new HttpError(409, 'This Aadhaar number is already registered with another OTR');
