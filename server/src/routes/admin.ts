@@ -265,6 +265,12 @@ const changed = (e: unknown): never => {
   throw e;
 };
 
+// Saves only if status and fee are as read, so a review and a fee change racing each other can't both win.
+const saveIfUnchanged = (app: { $where?: Record<string, unknown>; save: () => Promise<unknown> }, before: { status?: unknown; feeStatus?: unknown }) => {
+  app.$where = { status: before.status, feeStatus: before.feeStatus };
+  return app.save().catch(changed);
+};
+
 r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
@@ -281,7 +287,7 @@ r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   app.verifiedBy = req.user._id;
   const seat = body.decision !== 'verified' ? app.center : undefined;
   if (body.decision !== 'verified') app.set({ rollNo: undefined, ...(seat ? noSeat : {}) });
-  app.$where = { status: before.status, center: before.center ?? null };
+  app.$where = { status: before.status, feeStatus: before.feeStatus, center: before.center ?? null };
   await app.save().catch(changed);
   if (seat) await releaseSeat(app.exam as never, seat);
   await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
@@ -301,7 +307,7 @@ r.patch('/applications/:id/fee', requirePerm('fees'), async (req, res) => {
   app.paymentRef = body.paid ? body.paymentRef : undefined;
   app.paymentMode = body.paid ? 'challan' : undefined;
   app.paidAt = body.paid ? body.paidAt || new Date() : undefined;
-  await app.save();
+  await saveIfUnchanged(app, before);
   await audit(req, { action: body.paid ? 'fee.mark_paid' : 'fee.revert', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['feeStatus', 'paymentRef', 'paymentMode', 'paidAt']) });
   res.json({ application: app });
 });
