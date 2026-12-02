@@ -1,0 +1,427 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import mongoose from 'mongoose';
+
+process.env.NODE_ENV = 'test';
+const uri = process.env.MONGO_URI_TEST || 'mongodb://127.0.0.1:27017/exam_registration_test';
+process.env.MONGO_URI = uri;
+
+const { createApp } = await import('../src/app.js');
+const { seedDemo, DEMO_PASSWORD, ADMIN_EMAIL, CANDIDATE_EMAIL } = await import('../scripts/seed-demo.js');
+const { demoImages, makePng } = await import('../scripts/png.js');
+
+let server: Server | undefined;
+let base = '';
+let skip = false;
+
+before(async () => {
+  try {
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 2000 });
+  } catch {
+    skip = true;
+    return;
+  }
+  await seedDemo();
+  server = createApp().listen(0);
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+});
+
+after(async () => {
+  server?.close();
+  if (!skip) await mongoose.connection.dropDatabase();
+  await mongoose.disconnect();
+});
+
+// API responses are asserted field by field, so they are left untyped here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+async function call(token: string | null | undefined, method: string, path: string, body?: unknown): Promise<{ status: number; data: Json; headers: Headers }> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let payload: RequestInit['body'];
+  if (body instanceof FormData) payload = body;
+  else if (body) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const r = await fetch(`${base}${path}`, { method, headers, body: payload });
+  const text = await r.text();
+  let data: Json = text;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* csv / binary */
+  }
+  return { status: r.status, data, headers: r.headers };
+}
+
+const login = async (login: string, password = DEMO_PASSWORD): Promise<string> => (await call(null, 'POST', '/auth/login', { login, password })).data.token;
+const form = (buf: Buffer, name: string, type: string) => {
+  const f = new FormData();
+  f.append('file', new Blob([new Uint8Array(buf)], { type }), name);
+  return f;
+};
+
+test('full candidate journey: register → profile → uploads → apply → confirm → admin fee/verify → roll no → call letter', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const contact = { email: 'asha@example.com', mobile: '9123456780' };
+  const regBody = { firstName: 'Asha', middleName: 'R', surname: 'Shah', ...contact, dob: '2000-01-20', password: 'Secret123' };
+  assert.equal((await call(null, 'POST', '/auth/register', regBody)).status, 400, 'OTP required');
+  const sent = await call(null, 'POST', '/auth/register/send-otp', contact);
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  const code = Object.fromEntries(sent.data.otp.map((o: Json) => [o.channel, o.devCode]));
+  assert.match(code.sms, /^\d{6}$/);
+  assert.equal(sent.data.otp.find((o: Json) => o.channel === 'sms').sentTo, 'XXXXXX6780');
+  assert.equal((await call(null, 'POST', '/auth/register/send-otp', contact)).status, 429, 'resend cooldown');
+  const wrongOtp = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms === '000000' ? '111111' : '000000', emailOtp: code.email });
+  assert.equal(wrongOtp.status, 400);
+  assert.match(wrongOtp.data.error, /Mobile OTP is incorrect/);
+  const wrongEmail = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email === '000000' ? '111111' : '000000' });
+  assert.match(wrongEmail.data.error, /Email OTP is incorrect/, 'valid mobile OTP is kept');
+  const reg = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email });
+  assert.equal(reg.status, 201, JSON.stringify(reg.data));
+  assert.equal(reg.data.user.mobileVerified, true);
+  assert.equal(reg.data.user.emailVerified, true);
+  assert.equal((await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email })).status, 409);
+  assert.match(reg.data.user.registrationNo, /^OTR\d{10}$/);
+  assert.equal((await call(null, 'POST', '/auth/register/send-otp', { email: 'asha@example.com', mobile: '9123456781' })).status, 409);
+  const tok = await login(reg.data.user.registrationNo, 'Secret123');
+  assert.ok(tok, 'login by OTR number');
+
+  const exams = await call(null, 'GET', '/public/exams?open=1');
+  const clerk = exams.data.exams.find((e: Json) => e.advtNo === 'GSSSB/202627/101');
+  assert.ok(clerk.isOpen);
+
+  let p = await call(tok, 'GET', '/profile');
+  assert.ok(p.data.gaps.length > 5);
+
+  const early = await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: 'Surat' });
+  assert.equal(early.status, 422, 'no qualification yet');
+
+  p = await call(tok, 'PUT', '/profile/personal', { firstName: 'Asha', middleName: 'R', surname: 'Shah', fatherName: 'Ramesh Shah', motherName: 'Mina Shah', gender: 'female', dob: '2000-01-20', maritalStatus: 'unmarried', category: 'GEN', isPwD: false, isExServiceman: false, isDomicile: true });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  p = await call(tok, 'PUT', '/profile/address', { correspondence: { line1: '5 MG Road', district: 'Surat', state: 'Gujarat', pincode: '395001' }, permanentSameAsCorrespondence: true });
+  assert.equal(p.status, 200);
+  const badEdu = await call(tok, 'POST', '/profile/education', { level: 'SSC', boardUniversity: 'GSHSEB', passingYear: 2016, resultType: 'percentage', marksObtained: 700, totalMarks: 600 });
+  assert.equal(badEdu.status, 400);
+  p = await call(tok, 'POST', '/profile/education', { level: 'SSC', boardUniversity: 'GSHSEB', passingYear: 2016, resultType: 'percentage', marksObtained: 480, totalMarks: 600 });
+  assert.equal(p.status, 201);
+  p = await call(tok, 'POST', '/profile/education', { level: 'HSC', boardUniversity: 'GSHSEB', passingYear: 2018, resultType: 'percentage', marksObtained: 390, totalMarks: 650 });
+  const ssc = p.data.profile.education.find((e: Json) => e.level === 'SSC');
+  assert.equal(ssc.percentage, 80);
+
+  // Upload validation: wrong type, wrong shape, too big
+  assert.equal((await call(tok, 'POST', '/profile/documents/photo', form(Buffer.from('hello'), 'x.jpg', 'image/jpeg'))).status, 400);
+  const wide = await call(tok, 'POST', '/profile/documents/photo', form(makePng(400, 200), 'wide.png', 'image/png'));
+  assert.equal(wide.status, 400);
+  assert.match(wide.data.error, /wrong shape/);
+  const noisy = makePng(400, 500, () => [Math.random() * 255, Math.random() * 255, Math.random() * 255].map(Math.floor));
+  assert.equal((await call(tok, 'POST', '/profile/documents/photo', form(noisy, 'big.png', 'image/png'))).status, 400);
+
+  for (const kind of ['photo', 'signature', 'thumb']) {
+    const up = await call(tok, 'POST', `/profile/documents/${kind}`, form(demoImages[kind as keyof typeof demoImages](), `${kind}.png`, 'image/png'));
+    assert.equal(up.status, 201, `${kind}: ${JSON.stringify(up.data)}`);
+  }
+  assert.equal((await call(tok, 'POST', '/profile/documents/marksheet?educationId=nope', form(demoImages.marksheet(), 'm.pdf', 'application/pdf'))).status, 400);
+  for (const row of p.data.profile.education) {
+    const up = await call(tok, 'POST', `/profile/documents/marksheet?educationId=${row._id}`, form(demoImages.marksheet(), 'm.pdf', 'application/pdf'));
+    assert.equal(up.status, 201);
+    p = up;
+  }
+  assert.deepEqual(
+    p.data.gaps.map((g: Json) => g.field),
+    ['declaration'],
+  );
+  await call(tok, 'PUT', '/profile/declaration', { accepted: true });
+
+  // Other users can't read my photo
+  const photoId = (await call(tok, 'GET', '/profile')).data.profile.documents.photo;
+  const otherTok = await login(CANDIDATE_EMAIL);
+  assert.equal((await call(otherTok, 'GET', `/files/${photoId}`)).status, 403);
+  const mine = await call(tok, 'GET', `/files/${photoId}`);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.headers.get('content-type'), 'image/png');
+
+  const app = await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: 'Surat' });
+  assert.equal(app.status, 201, JSON.stringify(app.data));
+  assert.equal(app.data.application.feeAmount, 500);
+  assert.equal((await call(tok, 'POST', '/applications', { examId: clerk._id })).status, 409);
+
+  const grad = (await call(tok, 'GET', '/public/exams')).data.exams.find((e: Json) => e.minQualification === 'GRADUATION');
+  const notElig = await call(tok, 'POST', '/applications', { examId: grad._id });
+  assert.equal(notElig.status, 422);
+
+  const conf = await call(tok, 'POST', `/applications/${app.data.application._id}/confirm`);
+  assert.equal(conf.status, 200, JSON.stringify(conf.data));
+  const a = conf.data.application;
+  assert.equal(a.status, 'confirmed');
+  assert.match(a.confirmationNo, /^\d{8}$/);
+  assert.equal(a.feeStatus, 'pending');
+  assert.equal(a.snapshot.personal.fatherName, 'Ramesh Shah');
+  assert.equal(a.snapshot.docIds.length, 5);
+
+  // Replacing the photo after confirmation keeps the snapshot's file
+  await call(tok, 'POST', '/profile/documents/photo', form(demoImages.photo(), 'p2.png', 'image/png'));
+  assert.equal((await call(tok, 'GET', `/files/${a.snapshot.documents.photo}`)).status, 200);
+  assert.equal((await call(tok, 'POST', `/applications/${a._id}/confirm`)).status, 400);
+
+  const status = await call(null, 'POST', '/public/status', { number: a.confirmationNo, dob: '2000-01-20' });
+  assert.equal(status.data.application.status, 'confirmed');
+  assert.equal((await call(null, 'POST', '/public/status', { number: a.confirmationNo, dob: '2000-01-21' })).status, 404);
+
+  const adm = await login(ADMIN_EMAIL);
+  assert.equal((await call(tok, 'GET', '/admin/stats')).status, 403);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/review`, { decision: 'verified' })).status, 400, 'fee pending');
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/fee`, { paid: true, paymentRef: 'SBI-778899' })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/review`, { decision: 'verified' })).status, 200);
+  assert.equal((await call(tok, 'GET', `/applications/${a._id}/call-letter`)).status, 400);
+  const roll = await call(adm, 'POST', `/admin/exams/${clerk._id}/roll-numbers`, { prefix: 'JC', startFrom: 1001, reportingTime: '09:30 AM' });
+  assert.equal(roll.data.assigned, 1);
+  assert.equal((await call(adm, 'PATCH', `/admin/exams/${clerk._id}/status`, { callLetterReleased: true })).status, 200);
+  const cl = await call(tok, 'GET', `/applications/${a._id}/call-letter`);
+  assert.equal(cl.status, 200);
+  assert.equal(cl.data.application.rollNo, 'JC1001');
+  assert.equal(cl.data.application.examCenter, 'Surat');
+
+  const list = await call(adm, 'GET', `/admin/applications?exam=${clerk._id}&q=asha`);
+  assert.equal(list.data.total, 1);
+  const csv = await call(adm, 'GET', `/admin/applications.csv?exam=${clerk._id}`);
+  assert.match(csv.data, /Asha R Shah/);
+  assert.match(csv.data, /JC1001/);
+  const stats = await call(adm, 'GET', '/admin/stats');
+  assert.equal(stats.data.applications.verified, 1);
+});
+
+test('admin exam validation and draft visibility', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const adm = await login(ADMIN_EMAIL);
+  const bad = await call(adm, 'POST', '/admin/exams', { advtNo: 'X/1', title: 'T', department: 'D', postName: 'P', applyStart: '2030-01-10', applyEnd: '2030-01-01' });
+  assert.equal(bad.status, 400);
+  const ok = await call(adm, 'POST', '/admin/exams', { advtNo: 'X/1', title: 'T', department: 'D', postName: 'P', applyStart: '2020-01-01', applyEnd: '2099-01-01' });
+  assert.equal(ok.status, 201);
+  assert.equal((await call(null, 'GET', `/public/exams/${ok.data.exam._id}`)).status, 404, 'drafts are hidden');
+  const tok = await login(CANDIDATE_EMAIL);
+  assert.equal((await call(tok, 'POST', '/applications', { examId: ok.data.exam._id })).status, 404);
+});
+
+test('password reset by OTP requires matching date of birth', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  assert.equal((await call(null, 'POST', '/auth/forgot-password', { login: CANDIDATE_EMAIL, dob: '1990-01-01' })).status, 404);
+  const right = await call(null, 'POST', '/auth/forgot-password', { login: CANDIDATE_EMAIL, dob: '1998-06-15' });
+  assert.equal(right.status, 200, JSON.stringify(right.data));
+  assert.equal(right.data.otp.channel, 'sms');
+  const code = right.data.otp.devCode;
+  const bad = code === '000000' ? '111111' : '000000';
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: bad, newPassword: 'NewPass123' })).status, 400);
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: code, newPassword: 'NewPass123' })).status, 200);
+  assert.ok(await login(CANDIDATE_EMAIL, 'NewPass123'));
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: code, newPassword: 'NewPass123' })).status, 400, 'OTP is single use');
+});
+
+test('online fee payment: demo checkout and Razorpay signature/webhook', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const { Application } = await import('../src/models/Application.js');
+  const crypto = await import('node:crypto');
+  const tok = await login(CANDIDATE_EMAIL, 'NewPass123');
+  const exams = (await call(null, 'GET', '/public/exams?open=1')).data.exams;
+  const clerk = exams.find((e: Json) => e.advtNo === 'GSSSB/202627/101');
+  const meta = await call(null, 'GET', '/public/meta');
+  assert.equal(meta.data.features.payment, 'demo');
+
+  const app = (await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: clerk.examCenters[0] })).data.application;
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).status, 400, 'must confirm first');
+  const conf = await call(tok, 'POST', `/applications/${app._id}/confirm`);
+  assert.equal(conf.status, 200, JSON.stringify(conf.data));
+  assert.equal(conf.data.application.feeStatus, 'pending');
+
+  const order = await call(tok, 'POST', `/applications/${app._id}/payment/order`);
+  assert.equal(order.status, 201);
+  assert.equal(order.data.provider, 'demo');
+  assert.equal(order.data.amount, conf.data.application.feeAmount * 100);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).data.orderId, order.data.orderId, 'open order is reused');
+  const otherTok = await login(ADMIN_EMAIL);
+  assert.equal((await call(otherTok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId })).status, 403);
+  const paid = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId });
+  assert.equal(paid.status, 200, JSON.stringify(paid.data));
+  assert.equal(paid.data.application.feeStatus, 'paid');
+  assert.equal(paid.data.application.paymentMode, 'online');
+  assert.match(paid.data.application.paymentRef, /^DEMO/);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).status, 400, 'already paid');
+
+  // Razorpay: checkout signature and webhook (no network: order row inserted directly)
+  Object.assign(env.razorpay, { keyId: 'rzp_test_x', keySecret: 'secret_x', webhookSecret: 'whsec_x' });
+  try {
+    await Application.updateOne({ _id: app._id }, { feeStatus: 'pending', $unset: { paymentRef: 1, paymentMode: 1, paidAt: 1 } });
+    const { Payment } = await import('../src/models/Payment.js');
+    const me = (await call(tok, 'GET', '/auth/me')).data.user;
+    await Payment.create({ application: app._id, user: me.id, provider: 'razorpay', orderId: 'order_T1', amount: 400 });
+    const sig = (data: string, secret: string) => crypto.createHmac('sha256', secret).update(data).digest('hex');
+    const forged = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: 'order_T1', paymentId: 'pay_T1', signature: 'bad' });
+    assert.equal(forged.status, 400);
+    const ok = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: 'order_T1', paymentId: 'pay_T1', signature: sig('order_T1|pay_T1', 'secret_x') });
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    assert.equal(ok.data.application.paymentRef, 'pay_T1');
+
+    await Application.updateOne({ _id: app._id }, { feeStatus: 'pending' });
+    await Payment.create({ application: app._id, user: me.id, provider: 'razorpay', orderId: 'order_T2', amount: 400 });
+    const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2' } } } });
+    const hook = (signature: string) => fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': signature }, body });
+    assert.equal((await hook('nope')).status, 400);
+    assert.equal((await hook(sig(body, 'whsec_x'))).status, 200);
+    const after = (await Application.findById(app._id))!;
+    assert.equal(after.feeStatus, 'paid');
+    assert.equal(after.paymentRef, 'pay_T2');
+    const refund = JSON.stringify({ event: 'refund.processed', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2', amount: 40000, amount_refunded: 40000 } } } });
+    const r = await fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': sig(refund, 'whsec_x') }, body: refund });
+    assert.equal(r.status, 200);
+    assert.equal((await Application.findById(app._id))!.feeStatus, 'pending', 'full refund makes the fee due again');
+    const late = JSON.stringify({ event: 'order.paid', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2' } } } });
+    await fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': sig(late, 'whsec_x') }, body: late });
+    assert.equal((await Application.findById(app._id))!.feeStatus, 'pending', 'late paid event does not undo a refund');
+  } finally {
+    Object.assign(env.razorpay, { keyId: '', keySecret: '', webhookSecret: '' });
+  }
+});
+
+test('PDF downloads, QR verification, PayU/CCAvenue returns, recheck, refunds, bank import and fee report', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const { Application } = await import('../src/models/Application.js');
+  const { Payment } = await import('../src/models/Payment.js');
+  const { ccEncrypt } = await import('../src/services/gateways.js');
+  const crypto = await import('node:crypto');
+  const sha512 = (s: string) => crypto.createHash('sha512').update(s).digest('hex');
+  const tok = await login(CANDIDATE_EMAIL, 'NewPass123');
+  const adm = await login(ADMIN_EMAIL);
+  const app = (await call(tok, 'GET', '/applications')).data.applications.find((a: Json) => a.exam.advtNo === 'GSSSB/202627/101');
+  const reset = () => Application.updateOne({ _id: app._id }, { feeStatus: 'pending', $unset: { paymentRef: 1, paymentMode: 1, paidAt: 1 } });
+  await reset();
+
+  // PDFs
+  for (const kind of ['application', 'challan']) {
+    const r = await fetch(`${base}/applications/${app._id}/pdf/${kind}`, { headers: { Authorization: `Bearer ${tok}` } });
+    assert.equal(r.status, 200, kind);
+    assert.equal(r.headers.get('content-type'), 'application/pdf');
+    assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+  }
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/receipt`)).status, 400, 'receipt needs paid fee');
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/call-letter`)).status, 400);
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/bogus`)).status, 400);
+
+  // QR verification
+  const { verifyCode } = await import('../src/services/pdf.js');
+  const code = verifyCode((await Application.findById(app._id))!);
+  const v = await call(null, 'GET', `/public/verify/${code}`);
+  assert.equal(v.status, 200);
+  assert.equal(v.data.document.applicationNo, app.applicationNo);
+  assert.equal((await call(null, 'GET', `/public/verify/${app.applicationNo}-0000000000`)).status, 404, 'forged code');
+
+  // PayU hosted checkout + signed return
+  Object.assign(env.payu, { key: 'pk_test', salt: 'salt_x', test: true });
+  try {
+    const meta = await call(null, 'GET', '/public/meta');
+    assert.deepEqual(meta.data.features.gateways.map((g: Json) => g.code), ['payu']);
+    assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'demo' })).status, 400, 'demo off when a real gateway is set');
+    const o = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'payu' });
+    assert.equal(o.status, 201, JSON.stringify(o.data));
+    const f = o.data.redirect.fields;
+    assert.equal(o.data.redirect.url, 'https://test.payu.in/_payment');
+    assert.equal(f.hash, sha512([f.key, f.txnid, f.amount, f.productinfo, f.firstname, f.email, f.udf1, '', '', '', '', '', '', '', '', '', '', 'salt_x'].join('|')));
+    const resp = { key: f.key, txnid: f.txnid, amount: f.amount, productinfo: f.productinfo, firstname: f.firstname, email: f.email, udf1: f.udf1, status: 'success', mihpayid: 'PAYU123' };
+    const rhash = (b: Record<string, string>) => sha512(['salt_x', b.status, '', '', '', '', '', '', '', '', '', b.udf1, b.email, b.firstname, b.productinfo, b.amount, b.txnid, b.key].join('|'));
+    const post = (b: Record<string, string>) => fetch(`${base}/payments/payu/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(b) });
+    const bad = await post({ ...resp, hash: 'x' });
+    assert.equal(bad.status, 303);
+    assert.match(bad.headers.get('location') ?? '', /payment=invalid/);
+    assert.equal((await Application.findById(app._id))!.feeStatus, 'pending');
+    const good = await post({ ...resp, hash: rhash(resp) });
+    assert.match(good.headers.get('location') ?? '', new RegExp(`/applications/${app._id}\\?payment=success`));
+    const paid = (await Application.findById(app._id))!;
+    assert.equal(paid.feeStatus, 'paid');
+    assert.equal(paid.paymentRef, 'PAYU123');
+  } finally {
+    Object.assign(env.payu, { key: '', salt: '' });
+  }
+
+  // Receipt now available
+  assert.equal((await fetch(`${base}/applications/${app._id}/pdf/receipt`, { headers: { Authorization: `Bearer ${tok}` } })).status, 200);
+
+  // Report sees it; a forgotten stale demo order is shown as open
+  let rep = await call(adm, 'GET', '/admin/reports/fees');
+  assert.equal(rep.status, 200);
+  assert.ok(rep.data.byMode.online.count >= 1);
+  assert.ok(rep.data.gateway.some((g: Json) => g.provider === 'payu' && g.status === 'paid'));
+
+  // Paid-date filter applies to collected totals and per-advertisement collections; a fee paid without a recorded mode is reported as unknown
+  await Application.create({ user: new mongoose.Types.ObjectId(), exam: app.exam, applicationNo: 'LEGACY0001', status: 'confirmed', category: 'GEN', feeAmount: 50, feeStatus: 'paid', paidAt: new Date() });
+  rep = await call(adm, 'GET', '/admin/reports/fees');
+  assert.equal(rep.data.byMode.unknown.amount, 50);
+  assert.equal(rep.data.byStatus.paid.amount, Object.values(rep.data.byMode as Record<string, Json>).reduce((n: number, x: Json) => n + x.amount, 0));
+  const future = await call(adm, 'GET', '/admin/reports/fees?from=2099-01-01');
+  assert.equal(future.data.byStatus.paid.amount, 0);
+  assert.ok(future.data.byExam.every((e: Json) => e.paid === 0));
+  await Application.deleteOne({ applicationNo: 'LEGACY0001' });
+
+  // CCAvenue: encrypted response
+  await reset();
+  Object.assign(env.ccavenue, { merchantId: 'M1', accessCode: 'AC1', workingKey: 'WK_TEST_0123456789', test: true });
+  try {
+    const o = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'ccavenue' });
+    assert.equal(o.status, 201, JSON.stringify(o.data));
+    assert.ok(o.data.redirect.fields.encRequest);
+    const amount = Number(app.feeAmount).toFixed(2);
+    const enc = ccEncrypt(new URLSearchParams({ order_id: o.data.orderId, tracking_id: 'CC999', order_status: 'Success', amount }).toString());
+    const r = await fetch(`${base}/payments/ccavenue/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ encResp: enc }) });
+    assert.match(r.headers.get('location') ?? '', /payment=success/);
+    assert.equal((await Application.findById(app._id))!.paymentRef, 'CC999');
+    const junk = await fetch(`${base}/payments/ccavenue/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'encResp=abcd' });
+    assert.match(junk.headers.get('location') ?? '', /payment=invalid/);
+  } finally {
+    Object.assign(env.ccavenue, { merchantId: '', accessCode: '', workingKey: '' });
+  }
+
+  // Reconciliation flags the earlier PayU capture that no longer matches the application -> admin refund (demo-free gateway needs keys)
+  rep = await call(adm, 'GET', '/admin/reports/fees');
+  const stray = rep.data.reconciliation.unmatchedPayments.find((p: Json) => p.paymentId === 'PAYU123');
+  assert.ok(stray, 'stray PayU payment is listed');
+  assert.equal((await call(adm, 'POST', `/admin/payments/${stray._id}/refund`, { reason: 'Duplicate payment' })).status, 503, 'PayU keys missing');
+
+  // Demo refund of the current payment: fee becomes due again
+  await reset();
+  const d = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'demo' });
+  await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: d.data.orderId });
+  const demoPay = (await Payment.findOne({ orderId: d.data.orderId }))!;
+  assert.equal((await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, {})).status, 400, 'reason needed');
+  const rf = await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, { reason: 'Candidate request' });
+  assert.equal(rf.status, 200, JSON.stringify(rf.data));
+  assert.equal(rf.data.payment.status, 'refunded');
+  assert.equal((await Application.findById(app._id))!.feeStatus, 'pending');
+  assert.equal((await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, { reason: 'again' })).status, 400);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/${demoPay.orderId}/recheck`)).status, 200);
+
+  // Bank challan import: dry run then apply
+  const cur = (await Application.findById(app._id))!;
+  const csv = `Challan No,Amount,Bank Ref,Paid Date\r\n${cur.challanNo},${cur.feeAmount},SBI0001,05/12/2026\r\nCHNOPE,100,X,05/12/2026\r\n${cur.challanNo},${cur.feeAmount},SBI0002,05/12/2026\r\n`;
+  const dry = await call(adm, 'POST', '/admin/fees/import', { csv, dryRun: true });
+  assert.equal(dry.status, 200, JSON.stringify(dry.data));
+  assert.deepEqual(dry.data.summary, { paid: 1, not_found: 1, duplicate_in_file: 1 });
+  assert.equal((await Application.findById(app._id))!.feeStatus, 'pending');
+  const run = await call(adm, 'POST', '/admin/fees/import', { csv });
+  assert.equal(run.data.summary.paid, 1);
+  const imported = (await Application.findById(app._id))!;
+  assert.equal(imported.paymentMode, 'challan');
+  assert.equal(imported.paymentRef, 'SBI0001');
+  assert.equal((await call(adm, 'POST', '/admin/fees/import', { csv: 'foo,bar\r\n1,2' })).status, 400);
+  assert.equal((await call(adm, 'POST', '/admin/fees/import', { csv })).data.summary.already_paid, 1);
+  const csvOut = await call(adm, 'GET', '/admin/reports/fees.csv');
+  assert.match(csvOut.data, /SBI0001/);
+
+  // Admin PDFs
+  const ap = await fetch(`${base}/admin/applications/${app._id}/pdf/application`, { headers: { Authorization: `Bearer ${adm}` } });
+  assert.equal(ap.status, 200);
+  assert.equal((await call(tok, 'GET', `/admin/applications/${app._id}/pdf/application`)).status, 403);
+});
