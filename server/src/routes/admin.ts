@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES, QUESTION_TYPES } from '../models/constants.js';
@@ -214,6 +215,14 @@ r.get('/applications/:id', async (req, res) => {
   res.json({ application: app });
 });
 
+// Saves only if status and fee are as read, so a review and a fee change racing each other can't both win.
+const saveIfUnchanged = (app: { $where?: Record<string, unknown>; save: () => Promise<unknown> }, before: { status?: unknown; feeStatus?: unknown }) => {
+  app.$where = { status: before.status, feeStatus: before.feeStatus };
+  return app.save().catch((e) => {
+    throw e instanceof mongoose.Error.DocumentNotFoundError ? new HttpError(409, 'This application changed in another window. Reload and try again.') : e;
+  });
+};
+
 r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
@@ -229,7 +238,7 @@ r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   app.verifiedAt = new Date();
   app.verifiedBy = req.user._id;
   if (body.decision !== 'verified') app.rollNo = undefined;
-  await app.save();
+  await saveIfUnchanged(app, before);
   await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
   res.json({ application: app });
 });
@@ -247,7 +256,7 @@ r.patch('/applications/:id/fee', requirePerm('fees'), async (req, res) => {
   app.paymentRef = body.paid ? body.paymentRef : undefined;
   app.paymentMode = body.paid ? 'challan' : undefined;
   app.paidAt = body.paid ? body.paidAt || new Date() : undefined;
-  await app.save();
+  await saveIfUnchanged(app, before);
   await audit(req, { action: body.paid ? 'fee.mark_paid' : 'fee.revert', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['feeStatus', 'paymentRef', 'paymentMode', 'paidAt']) });
   res.json({ application: app });
 });
