@@ -52,7 +52,7 @@ export const env = {
   },
   otp: {
     // Channels verified at registration; empty disables OTP.
-    channels: list(process.env.OTP_CHANNELS ?? 'sms,email').filter((c) => ['sms', 'email'].includes(c)),
+    channels: list(process.env.OTP_CHANNELS ?? 'sms,email').filter((c): c is 'sms' | 'email' => ['sms', 'email'].includes(c)),
     ttlMinutes: num(process.env.OTP_TTL_MINUTES, 10),
     resendSeconds: num(process.env.OTP_RESEND_SECONDS, 30),
     maxAttempts: num(process.env.OTP_MAX_ATTEMPTS, 5),

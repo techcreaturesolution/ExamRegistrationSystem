@@ -1,11 +1,12 @@
 import { Router } from 'express';
+import type { Types } from 'mongoose';
 import multer from 'multer';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { Application } from '../models/Application.js';
-import { CATEGORIES, DOC_KINDS, EDU_LEVELS, GENDERS, MARITAL, RESULT_TYPES } from '../models/constants.js';
+import { CATEGORIES, DOC_KINDS, isOneOf, EDU_LEVELS, GENDERS, MARITAL, RESULT_TYPES } from '../models/constants.js';
 import { Document } from '../models/Document.js';
-import { Profile } from '../models/Profile.js';
+import { Profile, type ProfileDoc } from '../models/Profile.js';
 import { inspectUpload } from '../services/files.js';
 import { computePercentage, profileGaps, sortEducation } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
@@ -17,13 +18,11 @@ const str = (max = 120) => z.string().trim().max(max).optional().default('');
 const optDate = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.date().optional());
 const optNum = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().optional());
 
-export async function loadProfile(userId) {
-  let profile = await Profile.findOne({ user: userId });
-  if (!profile) profile = await Profile.create({ user: userId });
-  return profile;
+export async function loadProfile(userId: Types.ObjectId | string): Promise<ProfileDoc> {
+  return (await Profile.findOne({ user: userId })) ?? (await Profile.create({ user: userId }));
 }
 
-async function profilePayload(profile) {
+async function profilePayload(profile: ProfileDoc) {
   const ids = [profile.documents?.photo, profile.documents?.signature, profile.documents?.thumb, ...profile.education.map((e) => e.marksheet)].filter(Boolean);
   const docs = await Document.find({ _id: { $in: ids } });
   const lockedApps = await Application.countDocuments({ user: profile.user, status: { $ne: 'draft' } });
@@ -61,7 +60,7 @@ r.put('/personal', async (req, res) => {
   const body = personalSchema.parse(req.body);
   if (body.dob >= new Date()) throw new HttpError(400, 'Date of birth must be in the past');
   const profile = await loadProfile(req.user._id);
-  profile.personal = { ...profile.personal.toObject(), ...body };
+  profile.set('personal', { ...(profile.toObject().personal || {}), ...body });
   await profile.save();
   req.user.name = [body.firstName, body.middleName, body.surname].filter(Boolean).join(' ');
   req.user.dob = body.dob;
@@ -83,7 +82,7 @@ r.put('/address', async (req, res) => {
   const body = z.object({ correspondence: addressSchema, permanentSameAsCorrespondence: z.boolean().default(true), permanent: addressSchema.partial().optional() }).parse(req.body);
   const profile = await loadProfile(req.user._id);
   if (!body.permanentSameAsCorrespondence) addressSchema.parse(body.permanent || {});
-  profile.address = { correspondence: body.correspondence, permanentSameAsCorrespondence: body.permanentSameAsCorrespondence, permanent: body.permanentSameAsCorrespondence ? body.correspondence : body.permanent };
+  profile.set('address', { correspondence: body.correspondence, permanentSameAsCorrespondence: body.permanentSameAsCorrespondence, permanent: body.permanentSameAsCorrespondence ? body.correspondence : body.permanent });
   await profile.save();
   res.json(await profilePayload(profile));
 });
@@ -108,8 +107,8 @@ const educationSchema = z
   })
   .superRefine((e, ctx) => {
     if (e.resultType === 'percentage') {
-      if (!(e.totalMarks > 0) || !Number.isFinite(e.marksObtained)) ctx.addIssue({ code: 'custom', path: ['marksObtained'], message: 'Marks obtained and total marks are required' });
-      else if (e.marksObtained > e.totalMarks) ctx.addIssue({ code: 'custom', path: ['marksObtained'], message: 'Marks obtained cannot exceed total marks' });
+      if (!(Number(e.totalMarks) > 0) || !Number.isFinite(e.marksObtained)) ctx.addIssue({ code: 'custom', path: ['marksObtained'], message: 'Marks obtained and total marks are required' });
+      else if (Number(e.marksObtained) > Number(e.totalMarks)) ctx.addIssue({ code: 'custom', path: ['marksObtained'], message: 'Marks obtained cannot exceed total marks' });
     }
     if (e.resultType === 'cgpa' && !Number.isFinite(e.cgpa)) ctx.addIssue({ code: 'custom', path: ['cgpa'], message: 'CGPA is required' });
     if (e.resultType === 'grade' && !e.grade) ctx.addIssue({ code: 'custom', path: ['grade'], message: 'Grade is required' });
@@ -120,7 +119,7 @@ r.post('/education', async (req, res) => {
   const profile = await loadProfile(req.user._id);
   if (profile.education.some((e) => e.level === body.level && ['SSC', 'HSC'].includes(body.level))) throw new HttpError(409, `${body.level} is already added; edit the existing row`);
   profile.education.push({ ...body, percentage: computePercentage(body) });
-  profile.education = sortEducation(profile.education);
+  profile.set('education', sortEducation(profile.education.map((e) => e.toObject())));
   await profile.save();
   res.status(201).json(await profilePayload(profile));
 });
@@ -132,7 +131,7 @@ r.put('/education/:rowId', async (req, res) => {
   if (!row) throw new HttpError(404, 'Education row not found');
   if (body.level !== row.level && ['SSC', 'HSC'].includes(body.level) && profile.education.some((e) => e.level === body.level)) throw new HttpError(409, `${body.level} is already added`);
   row.set({ ...body, percentage: computePercentage(body) });
-  profile.education = sortEducation(profile.education);
+  profile.set('education', sortEducation(profile.education.map((e) => e.toObject())));
   await profile.save();
   res.json(await profilePayload(profile));
 });
@@ -196,7 +195,7 @@ r.put('/declaration', async (req, res) => {
 });
 
 /** Old files stay if a submitted application's snapshot still points at them. */
-async function dropIfUnused(docId) {
+async function dropIfUnused(docId: unknown) {
   if (!docId) return;
   if (await Application.exists({ 'snapshot.docIds': String(docId) })) return;
   await Document.deleteOne({ _id: docId });
@@ -204,23 +203,23 @@ async function dropIfUnused(docId) {
 
 // POST /profile/documents/:kind  (multipart field "file"); marksheet also needs ?educationId=
 r.post('/documents/:kind', upload.single('file'), async (req, res) => {
-  const kind = req.params.kind;
-  if (!DOC_KINDS.includes(kind) || kind === 'certificate') throw new HttpError(400, 'Unknown document type');
+  const kind = String(req.params.kind);
+  if (!isOneOf(DOC_KINDS, kind) || kind === 'certificate') throw new HttpError(400, 'Unknown document type');
   const meta = inspectUpload(kind, req.file);
   const profile = await loadProfile(req.user._id);
-  let row;
+  let row: ProfileDoc['education'][number] | null | undefined;
   if (kind === 'marksheet') {
     row = profile.education.id(String(req.query.educationId || ''));
     if (!row) throw new HttpError(400, 'Add the education row first, then upload its marksheet');
   }
-  const doc = await Document.create({ owner: req.user._id, kind, originalName: req.file.originalname?.slice(0, 120), data: req.file.buffer, ...meta });
-  let previous;
+  const doc = await Document.create({ owner: req.user._id, kind, originalName: req.file?.originalname?.slice(0, 120), data: req.file!.buffer, ...meta });
+  let previous: unknown;
   if (row) {
     previous = row.marksheet;
     row.marksheet = doc._id;
   } else {
-    previous = profile.documents[kind];
-    profile.documents[kind] = doc._id;
+    previous = profile.get(`documents.${kind}`);
+    profile.set(`documents.${kind}`, doc._id);
   }
   await profile.save();
   await dropIfUnused(previous);

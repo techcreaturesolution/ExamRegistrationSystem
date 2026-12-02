@@ -29,18 +29,18 @@ const email = z.string().trim().toLowerCase().email();
 const otpCode = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP');
 const contactSchema = z.object({ email, mobile });
 
-async function assertContactFree({ email: e, mobile: m }) {
+async function assertContactFree({ email: e, mobile: m }: { email: string; mobile: string }) {
   if (await User.exists({ email: e })) throw new HttpError(409, 'An account with this email already exists');
   if (await User.exists({ mobile: m, role: ROLES.CANDIDATE })) throw new HttpError(409, 'An account with this mobile number already exists');
 }
 
-const otpTarget = { sms: (b) => b.mobile, email: (b) => b.email };
+const otpTarget = { sms: (b: { mobile: string }) => b.mobile, email: (b: { email: string }) => b.email };
 
 // Step 1 of OTR: send OTPs to the mobile (SMS) and email being registered.
 r.post('/register/send-otp', authLimiter, async (req, res) => {
   const body = contactSchema.parse(req.body);
   await assertContactFree(body);
-  const otp = [];
+  const otp: Awaited<ReturnType<typeof issueOtp>>[] = [];
   for (const channel of env.otp.channels) otp.push(await issueOtp({ purpose: 'register', channel, target: otpTarget[channel](body) }));
   res.json({ otp });
 });
@@ -64,11 +64,11 @@ export async function newRegistrationNo() {
 r.post('/register', authLimiter, async (req, res) => {
   const body = registerSchema.parse(req.body);
   await assertContactFree(body);
-  const codes = { sms: body.mobileOtp, email: body.emailOtp };
+  const codes: Record<'sms' | 'email', string | undefined> = { sms: body.mobileOtp, email: body.emailOtp };
   for (const channel of env.otp.channels) {
     if (!codes[channel]) throw new HttpError(400, `Enter the OTP sent to your ${channel === 'sms' ? 'mobile' : 'email'}`);
   }
-  const otps = [];
+  const otps: Awaited<ReturnType<typeof checkOtp>>[] = [];
   for (const channel of env.otp.channels) otps.push(await checkOtp({ purpose: 'register', channel, target: otpTarget[channel](body), code: codes[channel] }));
   await consumeOtps(otps);
   const now = new Date();
@@ -114,8 +114,8 @@ r.post('/change-password', requireAuth, async (req, res) => {
   res.json({ ok: true, token: signToken(req.user) });
 });
 
-const findByLogin = (login) => User.findOne({ $or: [{ email: login.toLowerCase() }, { registrationNo: login.toUpperCase() }, { mobile: login }] });
-const sameDay = (a, b) => a && b && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
+const findByLogin = (login: string) => User.findOne({ $or: [{ email: login.toLowerCase() }, { registrationNo: login.toUpperCase() }, { mobile: login }] });
+const sameDay = (a: Date | string | null | undefined, b: Date | string | null | undefined) => a && b && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
 
 // Forgot password: OTR no. / email / mobile + date of birth (candidates) → OTP to the registered mobile (or email).
 r.post('/forgot-password', authLimiter, async (req, res) => {
@@ -123,7 +123,7 @@ r.post('/forgot-password', authLimiter, async (req, res) => {
   const user = await findByLogin(body.login);
   if (!user || user.status !== 'active' || (user.role === ROLES.CANDIDATE && !sameDay(user.dob, body.dob))) throw new HttpError(404, 'No account matches these details');
   const useSms = user.mobile && (smsEnabled() || !mailEnabled());
-  const otp = await issueOtp({ purpose: 'reset', channel: useSms ? 'sms' : 'email', target: String(user._id), sendTo: useSms ? user.mobile : user.email });
+  const otp = await issueOtp({ purpose: 'reset', channel: useSms ? 'sms' : 'email', target: String(user._id), sendTo: (useSms ? user.mobile : user.email) || undefined });
   res.json({ ok: true, otp });
 });
 
