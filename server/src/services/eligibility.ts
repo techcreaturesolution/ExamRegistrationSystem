@@ -70,8 +70,8 @@ export function checkEligibility(exam: Loose, profile: Loose): Eligibility {
   if (exam.certificateValidFrom) {
     const from = new Date(exam.certificateValidFrom);
     const label = from.toISOString().slice(0, 10);
-    if (['SC', 'ST', 'SEBC', 'EWS'].includes(p.category) && p.casteCertificateDate && new Date(p.casteCertificateDate) < from) reasons.push(`${p.category} certificate must be issued on or after ${label}`);
-    if (p.category === 'SEBC' && (!p.nclCertificateDate || new Date(p.nclCertificateDate) < from)) reasons.push(`SEBC candidates need a non-creamy-layer certificate issued on or after ${label}`);
+    if (['SC', 'ST', 'SEBC', 'EWS'].includes(p.category) && (!p.casteCertificateDate || new Date(p.casteCertificateDate) < from)) reasons.push(`${p.category} certificate must be issued on or after ${label}`);
+    if (p.category === 'SEBC' && (!p.nclCertificateNo || !p.nclCertificateDate || new Date(p.nclCertificateDate) < from)) reasons.push(`SEBC candidates need a non-creamy-layer certificate issued on or after ${label}`);
   }
   return { eligible: reasons.length === 0, reasons, age, relaxation, maxAgeAllowed, fee: feeFor(exam, p) };
 }
