@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import mongoose from 'mongoose';
+
+process.env.NODE_ENV = 'test';
+const uri = process.env.MONGO_URI_TEST || 'mongodb://127.0.0.1:27017/exam_registration_test';
+process.env.MONGO_URI = uri;
+
+const { createApp } = await import('../src/app.js');
+const { seedDemo, DEMO_PASSWORD, ADMIN_EMAIL, CANDIDATE_EMAIL } = await import('../scripts/seed-demo.js');
+const { demoImages, makePng } = await import('../scripts/png.js');
+
+let server;
+let base;
+let skip = false;
+
+before(async () => {
+  try {
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 2000 });
+  } catch {
+    skip = true;
+    return;
+  }
+  await seedDemo();
+  server = createApp().listen(0);
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+
+after(async () => {
+  server?.close();
+  if (!skip) await mongoose.connection.dropDatabase();
+  await mongoose.disconnect();
+});
+
+async function call(token, method, path, body) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let payload;
+  if (body instanceof FormData) payload = body;
+  else if (body) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const r = await fetch(`${base}${path}`, { method, headers, body: payload });
+  const text = await r.text();
+  let data = text;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* csv / binary */
+  }
+  return { status: r.status, data, headers: r.headers };
+}
+
+const login = async (login, password = DEMO_PASSWORD) => (await call(null, 'POST', '/auth/login', { login, password })).data.token;
+const form = (buf, name, type) => {
+  const f = new FormData();
+  f.append('file', new Blob([buf], { type }), name);
+  return f;
+};
+
+test('full candidate journey: register → profile → uploads → apply → confirm → admin fee/verify → roll no → call letter', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const reg = await call(null, 'POST', '/auth/register', { firstName: 'Asha', middleName: 'R', surname: 'Shah', email: 'asha@example.com', mobile: '9123456780', dob: '2000-01-20', password: 'Secret123' });
+  assert.equal(reg.status, 201, JSON.stringify(reg.data));
+  assert.match(reg.data.user.registrationNo, /^OTR\d{10}$/);
+  const dup = await call(null, 'POST', '/auth/register', { firstName: 'A', surname: 'B', email: 'asha@example.com', mobile: '9123456781', dob: '2000-01-20', password: 'Secret123' });
+  assert.equal(dup.status, 409);
+  const tok = await login(reg.data.user.registrationNo, 'Secret123');
+  assert.ok(tok, 'login by OTR number');
+
+  const exams = await call(null, 'GET', '/public/exams?open=1');
+  const clerk = exams.data.exams.find((e) => e.advtNo === 'GSSSB/202627/101');
+  assert.ok(clerk.isOpen);
+
+  let p = await call(tok, 'GET', '/profile');
+  assert.ok(p.data.gaps.length > 5);
+
+  const early = await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: 'Surat' });
+  assert.equal(early.status, 422, 'no qualification yet');
+
+  p = await call(tok, 'PUT', '/profile/personal', { firstName: 'Asha', middleName: 'R', surname: 'Shah', fatherName: 'Ramesh Shah', motherName: 'Mina Shah', gender: 'female', dob: '2000-01-20', maritalStatus: 'unmarried', category: 'GEN', isPwD: false, isExServiceman: false, isDomicile: true });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  p = await call(tok, 'PUT', '/profile/address', { correspondence: { line1: '5 MG Road', district: 'Surat', state: 'Gujarat', pincode: '395001' }, permanentSameAsCorrespondence: true });
+  assert.equal(p.status, 200);
+  const badEdu = await call(tok, 'POST', '/profile/education', { level: 'SSC', boardUniversity: 'GSHSEB', passingYear: 2016, resultType: 'percentage', marksObtained: 700, totalMarks: 600 });
+  assert.equal(badEdu.status, 400);
+  p = await call(tok, 'POST', '/profile/education', { level: 'SSC', boardUniversity: 'GSHSEB', passingYear: 2016, resultType: 'percentage', marksObtained: 480, totalMarks: 600 });
+  assert.equal(p.status, 201);
+  p = await call(tok, 'POST', '/profile/education', { level: 'HSC', boardUniversity: 'GSHSEB', passingYear: 2018, resultType: 'percentage', marksObtained: 390, totalMarks: 650 });
+  const ssc = p.data.profile.education.find((e) => e.level === 'SSC');
+  assert.equal(ssc.percentage, 80);
+
+  // Upload validation: wrong type, wrong shape, too big
+  assert.equal((await call(tok, 'POST', '/profile/documents/photo', form(Buffer.from('hello'), 'x.jpg', 'image/jpeg'))).status, 400);
+  const wide = await call(tok, 'POST', '/profile/documents/photo', form(makePng(400, 200), 'wide.png', 'image/png'));
+  assert.equal(wide.status, 400);
+  assert.match(wide.data.error, /wrong shape/);
+  const noisy = makePng(400, 500, () => [Math.random() * 255, Math.random() * 255, Math.random() * 255].map(Math.floor));
+  assert.equal((await call(tok, 'POST', '/profile/documents/photo', form(noisy, 'big.png', 'image/png'))).status, 400);
+
+  for (const kind of ['photo', 'signature', 'thumb']) {
+    const up = await call(tok, 'POST', `/profile/documents/${kind}`, form(demoImages[kind](), `${kind}.png`, 'image/png'));
+    assert.equal(up.status, 201, `${kind}: ${JSON.stringify(up.data)}`);
+  }
+  assert.equal((await call(tok, 'POST', '/profile/documents/marksheet?educationId=nope', form(demoImages.marksheet(), 'm.pdf', 'application/pdf'))).status, 400);
+  for (const row of p.data.profile.education) {
+    const up = await call(tok, 'POST', `/profile/documents/marksheet?educationId=${row._id}`, form(demoImages.marksheet(), 'm.pdf', 'application/pdf'));
+    assert.equal(up.status, 201);
+    p = up;
+  }
+  assert.deepEqual(
+    p.data.gaps.map((g) => g.field),
+    ['declaration'],
+  );
+  await call(tok, 'PUT', '/profile/declaration', { accepted: true });
+
+  // Other users can't read my photo
+  const photoId = (await call(tok, 'GET', '/profile')).data.profile.documents.photo;
+  const otherTok = await login(CANDIDATE_EMAIL);
+  assert.equal((await call(otherTok, 'GET', `/files/${photoId}`)).status, 403);
+  const mine = await call(tok, 'GET', `/files/${photoId}`);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.headers.get('content-type'), 'image/png');
+
+  const app = await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: 'Surat' });
+  assert.equal(app.status, 201, JSON.stringify(app.data));
+  assert.equal(app.data.application.feeAmount, 500);
+  assert.equal((await call(tok, 'POST', '/applications', { examId: clerk._id })).status, 409);
+
+  const grad = (await call(tok, 'GET', '/public/exams')).data.exams.find((e) => e.minQualification === 'GRADUATION');
+  const notElig = await call(tok, 'POST', '/applications', { examId: grad._id });
+  assert.equal(notElig.status, 422);
+
+  const conf = await call(tok, 'POST', `/applications/${app.data.application._id}/confirm`);
+  assert.equal(conf.status, 200, JSON.stringify(conf.data));
+  const a = conf.data.application;
+  assert.equal(a.status, 'confirmed');
+  assert.match(a.confirmationNo, /^\d{8}$/);
+  assert.equal(a.feeStatus, 'pending');
+  assert.equal(a.snapshot.personal.fatherName, 'Ramesh Shah');
+  assert.equal(a.snapshot.docIds.length, 5);
+
+  // Replacing the photo after confirmation keeps the snapshot's file
+  await call(tok, 'POST', '/profile/documents/photo', form(demoImages.photo(), 'p2.png', 'image/png'));
+  assert.equal((await call(tok, 'GET', `/files/${a.snapshot.documents.photo}`)).status, 200);
+  assert.equal((await call(tok, 'POST', `/applications/${a._id}/confirm`)).status, 400);
+
+  const status = await call(null, 'POST', '/public/status', { number: a.confirmationNo, dob: '2000-01-20' });
+  assert.equal(status.data.application.status, 'confirmed');
+  assert.equal((await call(null, 'POST', '/public/status', { number: a.confirmationNo, dob: '2000-01-21' })).status, 404);
+
+  const adm = await login(ADMIN_EMAIL);
+  assert.equal((await call(tok, 'GET', '/admin/stats')).status, 403);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/review`, { decision: 'verified' })).status, 400, 'fee pending');
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/fee`, { paid: true, paymentRef: 'SBI-778899' })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${a._id}/review`, { decision: 'verified' })).status, 200);
+  assert.equal((await call(tok, 'GET', `/applications/${a._id}/call-letter`)).status, 400);
+  const roll = await call(adm, 'POST', `/admin/exams/${clerk._id}/roll-numbers`, { prefix: 'JC', startFrom: 1001, reportingTime: '09:30 AM' });
+  assert.equal(roll.data.assigned, 1);
+  assert.equal((await call(adm, 'PATCH', `/admin/exams/${clerk._id}/status`, { callLetterReleased: true })).status, 200);
+  const cl = await call(tok, 'GET', `/applications/${a._id}/call-letter`);
+  assert.equal(cl.status, 200);
+  assert.equal(cl.data.application.rollNo, 'JC1001');
+  assert.equal(cl.data.application.examCenter, 'Surat');
+
+  const list = await call(adm, 'GET', `/admin/applications?exam=${clerk._id}&q=asha`);
+  assert.equal(list.data.total, 1);
+  const csv = await call(adm, 'GET', `/admin/applications.csv?exam=${clerk._id}`);
+  assert.match(csv.data, /Asha R Shah/);
+  assert.match(csv.data, /JC1001/);
+  const stats = await call(adm, 'GET', '/admin/stats');
+  assert.equal(stats.data.applications.verified, 1);
+});
+
+test('admin exam validation and draft visibility', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const adm = await login(ADMIN_EMAIL);
+  const bad = await call(adm, 'POST', '/admin/exams', { advtNo: 'X/1', title: 'T', department: 'D', postName: 'P', applyStart: '2030-01-10', applyEnd: '2030-01-01' });
+  assert.equal(bad.status, 400);
+  const ok = await call(adm, 'POST', '/admin/exams', { advtNo: 'X/1', title: 'T', department: 'D', postName: 'P', applyStart: '2020-01-01', applyEnd: '2099-01-01' });
+  assert.equal(ok.status, 201);
+  assert.equal((await call(null, 'GET', `/public/exams/${ok.data.exam._id}`)).status, 404, 'drafts are hidden');
+  const tok = await login(CANDIDATE_EMAIL);
+  assert.equal((await call(tok, 'POST', '/applications', { examId: ok.data.exam._id })).status, 404);
+});
+
+test('password reset requires matching date of birth', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const wrong = await call(null, 'POST', '/auth/forgot-password', { email: CANDIDATE_EMAIL, dob: '1990-01-01' });
+  assert.equal(wrong.data.devResetToken, undefined);
+  const right = await call(null, 'POST', '/auth/forgot-password', { email: CANDIDATE_EMAIL, dob: '1998-06-15' });
+  assert.ok(right.data.devResetToken);
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { token: right.data.devResetToken, newPassword: 'NewPass123' })).status, 200);
+  assert.ok(await login(CANDIDATE_EMAIL, 'NewPass123'));
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { token: right.data.devResetToken, newPassword: 'NewPass123' })).status, 400);
+});

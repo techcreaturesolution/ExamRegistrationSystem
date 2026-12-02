@@ -1,0 +1,16 @@
+{
+  "name": "exam-registration-system",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Online candidate registration for examinations (OJAS-style): one-time registration, profile with education marksheets, photo/signature/thumb uploads, apply, confirm, fee challan and call letter (MERN)",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "seed": "npm --prefix server run seed:demo",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint",
+    "test": "npm --prefix server test",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  }
+}
