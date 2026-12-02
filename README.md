@@ -31,7 +31,7 @@ Demo logins (password `Demo@1234`): `admin@exam.test`, `candidate@exam.test` (co
 Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run build`. The server runs TypeScript directly with `tsx` in development; `npm run build` compiles it to `server/dist` for `npm start`.
 
 ## Deploy
-`JWT_SECRET=... docker compose up --build` serves API + built web app on :5000. Files (photo/sign/thumb/marksheets, all KB-sized) are stored in MongoDB, so no shared disk is needed.
+`JWT_SECRET=... docker compose up --build` serves API + built web app on :5000. In the container (or after `npm run build`), create an admin from `server/` with `npm run create:admin:dist -- you@org.in 'StrongPass1' "Name"`. Files (photo/sign/thumb/marksheets, all KB-sized) are stored in MongoDB, so no shared disk is needed.
 
 ## Payments, OTP, email and SMS
 | Feature | Provider (set in `server/.env`) | Without keys (demo mode) |

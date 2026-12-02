@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "create:admin": "tsx scripts/create-admin.ts"
+    "create:admin": "tsx scripts/create-admin.ts",
+    "create:admin:dist": "node dist/scripts/create-admin.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
