@@ -3,6 +3,18 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Badge, Row, Spinner } from '../../components/ui.jsx';
 import { api, errorMessage } from '../../lib/api.js';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format.js';
+import { useMeta } from '../../lib/meta.js';
+
+function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Could not load the payment gateway. Check your internet connection.'));
+    document.body.appendChild(s);
+  });
+}
 
 export default function ApplicationView() {
   const { id } = useParams();
@@ -11,6 +23,8 @@ export default function ApplicationView() {
   const [error, setError] = useState('');
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [paidMsg, setPaidMsg] = useState('');
+  const meta = useMeta();
   const load = useCallback(
     () =>
       api
@@ -33,6 +47,36 @@ export default function ApplicationView() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function payOnline() {
+    const { data: o } = await api.post(`/applications/${id}/payment/order`);
+    const verify = async (body) => {
+      await api.post(`/applications/${id}/payment/verify`, { orderId: o.orderId, ...body });
+      setPaidMsg('Fee paid successfully. A receipt has been sent to your email / mobile.');
+      await load();
+    };
+    if (o.provider === 'demo') {
+      if (window.confirm(`Demo payment gateway (no Razorpay keys configured).\n\nPay ${inr(o.amount / 100)} for ${o.description}?`)) await verify({});
+      return;
+    }
+    await loadRazorpay();
+    await new Promise((resolve, reject) => {
+      const rzp = new window.Razorpay({
+        key: o.keyId,
+        order_id: o.orderId,
+        amount: o.amount,
+        currency: o.currency,
+        name: o.name,
+        description: o.description,
+        prefill: o.prefill,
+        theme: { color: '#1d4ed8' },
+        handler: (r) => verify({ paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject),
+        modal: { ondismiss: () => resolve() },
+      });
+      rzp.on('payment.failed', (r) => reject(new Error(r.error?.description || 'Payment failed')));
+      rzp.open();
+    });
   }
 
   if (!data) return error ? <Alert>{error}</Alert> : <Spinner />;
@@ -64,7 +108,12 @@ export default function ApplicationView() {
               {inr(live?.eligibility.fee ?? a.feeAmount)} {a.status !== 'draft' && <Badge status={a.feeStatus} />}
             </Row>
             {a.challanNo && <Row label="Challan No.">{a.challanNo}</Row>}
-            {a.paymentRef && <Row label="Payment ref.">{a.paymentRef}</Row>}
+            {a.paymentRef && (
+              <Row label="Payment ref.">
+                {a.paymentRef} {a.paymentMode === 'online' ? '(online)' : '(challan)'}
+                {a.paidAt ? `, ${fmtDateTime(a.paidAt)}` : ''}
+              </Row>
+            )}
             {a.rollNo && exam.callLetterReleased && <Row label="Roll No.">{a.rollNo}</Row>}
             {a.remarks && <Row label="Remarks">{a.remarks}</Row>}
           </div>
@@ -72,6 +121,7 @@ export default function ApplicationView() {
       </div>
 
       <Alert>{error}</Alert>
+      <Alert kind="success">{paidMsg}</Alert>
 
       {a.status === 'draft' && live && (
         <div className="card space-y-3">
@@ -152,10 +202,19 @@ export default function ApplicationView() {
               </Link>
             )}
           </div>
-          {a.feeStatus === 'pending' && (
-            <Alert kind="warn">
-              Pay {inr(a.feeAmount)} at the bank / post office with the printed challan{exam.feeLastDate ? ` by ${fmtDate(exam.feeLastDate)}` : ''}. The application is verified after the fee is received.
-            </Alert>
+          {a.feeStatus === 'pending' && a.status !== 'rejected' && (
+            <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <div className="text-sm">
+                Fee of <b>{inr(a.feeAmount)}</b> is due{exam.feeLastDate ? ` by ${fmtDate(exam.feeLastDate)}` : ''}. Pay online (UPI, card, net banking), or print the challan and pay at the bank / post office. The application is verified after the fee is received.
+              </div>
+              {meta?.features?.payment ? (
+                <button className="btn-success" disabled={busy} onClick={() => act(payOnline)}>
+                  Pay {inr(a.feeAmount)} online{meta.features.payment === 'demo' ? ' (demo)' : ''}
+                </button>
+              ) : (
+                <div className="text-xs text-slate-600">Online payment is not available; use the challan.</div>
+              )}
+            </div>
           )}
         </div>
       )}

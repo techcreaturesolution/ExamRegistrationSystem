@@ -13,8 +13,8 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true },
     passwordChangedAt: { type: Date },
     status: { type: String, enum: ['active', 'disabled'], default: 'active' },
-    resetTokenHash: { type: String },
-    resetTokenExpires: { type: Date },
+    mobileVerifiedAt: Date,
+    emailVerifiedAt: Date,
     lastLoginAt: { type: Date },
   },
   { timestamps: true },
@@ -36,6 +36,8 @@ userSchema.methods.toSafe = function toSafe() {
     mobile: this.mobile,
     dob: this.dob,
     status: this.status,
+    mobileVerified: Boolean(this.mobileVerifiedAt),
+    emailVerified: Boolean(this.emailVerifiedAt),
     createdAt: this.createdAt,
   };
 };

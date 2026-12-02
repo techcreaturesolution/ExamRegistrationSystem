@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Alert, Field } from '../components/ui.jsx';
 import { errorMessage } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth.jsx';
 export default function Login() {
   const { login } = useAuth();
   const nav = useNavigate();
+  const location = useLocation();
   const [form, setForm] = useState({ login: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,6 +27,7 @@ export default function Login() {
   return (
     <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
       <h1 className="h1">Login</h1>
+      <Alert kind="success">{location.state?.message}</Alert>
       <Alert>{error}</Alert>
       <Field label="OTR number / Email / Mobile" required>
         <input className="input" value={form.login} onChange={(e) => setForm({ ...form, login: e.target.value })} autoComplete="username" required />

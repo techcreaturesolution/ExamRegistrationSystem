@@ -15,6 +15,7 @@ const applicationSchema = new mongoose.Schema(
     feeAmount: { type: Number, default: 0 },
     feeStatus: { type: String, enum: FEE_STATUS, default: 'pending', index: true },
     challanNo: String,
+    paymentMode: { type: String, enum: ['online', 'challan'] },
     paymentRef: String,
     paidAt: Date,
     // Frozen copy of the profile (incl. document ids) taken at confirmation; later profile edits don't change it.

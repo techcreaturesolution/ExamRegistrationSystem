@@ -208,6 +208,7 @@ r.patch('/applications/:id/fee', async (req, res) => {
   if (!body.paid && app.status === 'verified') throw new HttpError(400, 'Un-verify the application before reverting the fee');
   app.feeStatus = body.paid ? 'paid' : 'pending';
   app.paymentRef = body.paid ? body.paymentRef : undefined;
+  app.paymentMode = body.paid ? 'challan' : undefined;
   app.paidAt = body.paid ? body.paidAt || new Date() : undefined;
   await app.save();
   res.json({ application: app });

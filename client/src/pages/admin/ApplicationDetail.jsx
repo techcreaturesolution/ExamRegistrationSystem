@@ -60,7 +60,11 @@ export default function ApplicationDetail() {
           <Row label="Fee">
             {inr(a.feeAmount)} <Badge status={a.feeStatus} />
           </Row>
-          {a.paymentRef && <Row label="Payment ref.">{a.paymentRef}</Row>}
+          {a.paymentRef && (
+            <Row label="Payment ref.">
+              {a.paymentRef} ({a.paymentMode === 'online' ? 'online' : 'challan'})
+            </Row>
+          )}
           {a.verifiedBy && (
             <Row label="Reviewed">
               {a.verifiedBy.name}, {fmtDateTime(a.verifiedAt)}

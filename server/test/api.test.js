@@ -61,11 +61,25 @@ const form = (buf, name, type) => {
 
 test('full candidate journey: register → profile → uploads → apply → confirm → admin fee/verify → roll no → call letter', async (t) => {
   if (skip) return t.skip('MongoDB not available');
-  const reg = await call(null, 'POST', '/auth/register', { firstName: 'Asha', middleName: 'R', surname: 'Shah', email: 'asha@example.com', mobile: '9123456780', dob: '2000-01-20', password: 'Secret123' });
+  const contact = { email: 'asha@example.com', mobile: '9123456780' };
+  const regBody = { firstName: 'Asha', middleName: 'R', surname: 'Shah', ...contact, dob: '2000-01-20', password: 'Secret123' };
+  assert.equal((await call(null, 'POST', '/auth/register', regBody)).status, 400, 'OTP required');
+  const sent = await call(null, 'POST', '/auth/register/send-otp', contact);
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  const code = Object.fromEntries(sent.data.otp.map((o) => [o.channel, o.devCode]));
+  assert.match(code.sms, /^\d{6}$/);
+  assert.equal(sent.data.otp.find((o) => o.channel === 'sms').sentTo, 'XXXXXX6780');
+  assert.equal((await call(null, 'POST', '/auth/register/send-otp', contact)).status, 429, 'resend cooldown');
+  const wrongOtp = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms === '000000' ? '111111' : '000000', emailOtp: code.email });
+  assert.equal(wrongOtp.status, 400);
+  assert.match(wrongOtp.data.error, /Mobile OTP is incorrect/);
+  const reg = await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email });
   assert.equal(reg.status, 201, JSON.stringify(reg.data));
+  assert.equal(reg.data.user.mobileVerified, true);
+  assert.equal(reg.data.user.emailVerified, true);
+  assert.equal((await call(null, 'POST', '/auth/register', { ...regBody, mobileOtp: code.sms, emailOtp: code.email })).status, 409);
   assert.match(reg.data.user.registrationNo, /^OTR\d{10}$/);
-  const dup = await call(null, 'POST', '/auth/register', { firstName: 'A', surname: 'B', email: 'asha@example.com', mobile: '9123456781', dob: '2000-01-20', password: 'Secret123' });
-  assert.equal(dup.status, 409);
+  assert.equal((await call(null, 'POST', '/auth/register/send-otp', { email: 'asha@example.com', mobile: '9123456781' })).status, 409);
   const tok = await login(reg.data.user.registrationNo, 'Secret123');
   assert.ok(tok, 'login by OTR number');
 
@@ -185,13 +199,74 @@ test('admin exam validation and draft visibility', async (t) => {
   assert.equal((await call(tok, 'POST', '/applications', { examId: ok.data.exam._id })).status, 404);
 });
 
-test('password reset requires matching date of birth', async (t) => {
+test('password reset by OTP requires matching date of birth', async (t) => {
   if (skip) return t.skip('MongoDB not available');
-  const wrong = await call(null, 'POST', '/auth/forgot-password', { email: CANDIDATE_EMAIL, dob: '1990-01-01' });
-  assert.equal(wrong.data.devResetToken, undefined);
-  const right = await call(null, 'POST', '/auth/forgot-password', { email: CANDIDATE_EMAIL, dob: '1998-06-15' });
-  assert.ok(right.data.devResetToken);
-  assert.equal((await call(null, 'POST', '/auth/reset-password', { token: right.data.devResetToken, newPassword: 'NewPass123' })).status, 200);
+  assert.equal((await call(null, 'POST', '/auth/forgot-password', { login: CANDIDATE_EMAIL, dob: '1990-01-01' })).status, 404);
+  const right = await call(null, 'POST', '/auth/forgot-password', { login: CANDIDATE_EMAIL, dob: '1998-06-15' });
+  assert.equal(right.status, 200, JSON.stringify(right.data));
+  assert.equal(right.data.otp.channel, 'sms');
+  const code = right.data.otp.devCode;
+  const bad = code === '000000' ? '111111' : '000000';
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: bad, newPassword: 'NewPass123' })).status, 400);
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: code, newPassword: 'NewPass123' })).status, 200);
   assert.ok(await login(CANDIDATE_EMAIL, 'NewPass123'));
-  assert.equal((await call(null, 'POST', '/auth/reset-password', { token: right.data.devResetToken, newPassword: 'NewPass123' })).status, 400);
+  assert.equal((await call(null, 'POST', '/auth/reset-password', { login: CANDIDATE_EMAIL, otp: code, newPassword: 'NewPass123' })).status, 400, 'OTP is single use');
+});
+
+test('online fee payment: demo checkout and Razorpay signature/webhook', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const { Application } = await import('../src/models/Application.js');
+  const crypto = await import('node:crypto');
+  const tok = await login(CANDIDATE_EMAIL, 'NewPass123');
+  const exams = (await call(null, 'GET', '/public/exams?open=1')).data.exams;
+  const clerk = exams.find((e) => e.advtNo === 'GSSSB/202627/101');
+  const meta = await call(null, 'GET', '/public/meta');
+  assert.equal(meta.data.features.payment, 'demo');
+
+  const app = (await call(tok, 'POST', '/applications', { examId: clerk._id, preferredCenter: clerk.examCenters[0] })).data.application;
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).status, 400, 'must confirm first');
+  const conf = await call(tok, 'POST', `/applications/${app._id}/confirm`);
+  assert.equal(conf.status, 200, JSON.stringify(conf.data));
+  assert.equal(conf.data.application.feeStatus, 'pending');
+
+  const order = await call(tok, 'POST', `/applications/${app._id}/payment/order`);
+  assert.equal(order.status, 201);
+  assert.equal(order.data.provider, 'demo');
+  assert.equal(order.data.amount, conf.data.application.feeAmount * 100);
+  const otherTok = await login(ADMIN_EMAIL);
+  assert.equal((await call(otherTok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId })).status, 403);
+  const paid = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: order.data.orderId });
+  assert.equal(paid.status, 200, JSON.stringify(paid.data));
+  assert.equal(paid.data.application.feeStatus, 'paid');
+  assert.equal(paid.data.application.paymentMode, 'online');
+  assert.match(paid.data.application.paymentRef, /^DEMO/);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`)).status, 400, 'already paid');
+
+  // Razorpay: checkout signature and webhook (no network: order row inserted directly)
+  Object.assign(env.razorpay, { keyId: 'rzp_test_x', keySecret: 'secret_x', webhookSecret: 'whsec_x' });
+  try {
+    await Application.updateOne({ _id: app._id }, { feeStatus: 'pending', $unset: { paymentRef: 1, paymentMode: 1, paidAt: 1 } });
+    const { Payment } = await import('../src/models/Payment.js');
+    const me = (await call(tok, 'GET', '/auth/me')).data.user;
+    await Payment.create({ application: app._id, user: me.id, provider: 'razorpay', orderId: 'order_T1', amount: 400 });
+    const sig = (data, secret) => crypto.createHmac('sha256', secret).update(data).digest('hex');
+    const forged = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: 'order_T1', paymentId: 'pay_T1', signature: 'bad' });
+    assert.equal(forged.status, 400);
+    const ok = await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: 'order_T1', paymentId: 'pay_T1', signature: sig('order_T1|pay_T1', 'secret_x') });
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    assert.equal(ok.data.application.paymentRef, 'pay_T1');
+
+    await Application.updateOne({ _id: app._id }, { feeStatus: 'pending' });
+    await Payment.create({ application: app._id, user: me.id, provider: 'razorpay', orderId: 'order_T2', amount: 400 });
+    const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2' } } } });
+    const hook = (signature) => fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': signature }, body });
+    assert.equal((await hook('nope')).status, 400);
+    assert.equal((await hook(sig(body, 'whsec_x'))).status, 200);
+    const after = await Application.findById(app._id);
+    assert.equal(after.feeStatus, 'paid');
+    assert.equal(after.paymentRef, 'pay_T2');
+  } finally {
+    Object.assign(env.razorpay, { keyId: '', keySecret: '', webhookSecret: '' });
+  }
 });

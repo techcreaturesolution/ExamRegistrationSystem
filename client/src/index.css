@@ -22,6 +22,9 @@
   .sheet table { @apply w-full border-collapse; }
   .sheet th, .sheet td { @apply border border-slate-400 px-2 py-1 text-left align-top; }
   .sheet th { @apply bg-slate-100 font-semibold; }
+  .sheet .challan-table { @apply table-fixed text-[11px]; }
+  .sheet .challan-table th { @apply w-[38%] px-1; }
+  .sheet .challan-table td { @apply break-all px-1; }
 }
 
 @media print {

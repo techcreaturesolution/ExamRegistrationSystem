@@ -33,7 +33,11 @@ Checks: `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run bu
 ## Deploy
 `JWT_SECRET=... docker compose up --build` serves API + built web app on :5000. Files (photo/sign/thumb/marksheets, all KB-sized) are stored in MongoDB, so no shared disk is needed.
 
-## Not included
-- Online payment gateway: the fee is paid by challan and an admin marks it paid.
-- SMS/OTP verification.
-- Email sending without `SMTP_*` set: mail is logged to the console.
+## Payments, OTP, email and SMS
+| Feature | Provider (set in `server/.env`) | Without keys (demo mode) |
+|---|---|---|
+| Online fee payment | Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Set `RAZORPAY_WEBHOOK_SECRET` and point the webhook to `/api/webhooks/razorpay` | Simulated gateway; challan payment still works |
+| OTP at registration (mobile + email) and password reset | SMS: `SMS_PROVIDER=msg91` (DLT flow templates) or `twilio`. Email: as below | OTP is printed in the server log and shown on screen |
+| Email (OTR number, OTP, confirmation, fee receipt) | `SMTP_*`, or `MAIL_PROVIDER=brevo` / `sendgrid` with an API key | Mail is printed in the server log |
+
+Demo mode is on by default outside `NODE_ENV=production`. In production without a provider, OTP requests return 503 and only challan payment is offered. Card, UPI and net-banking checkout is handled by Razorpay. The server creates the order, then checks the checkout signature and the webhook HMAC before marking the fee paid.

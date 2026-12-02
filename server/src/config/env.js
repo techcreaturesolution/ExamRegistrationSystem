@@ -33,6 +33,37 @@ export const env = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || 'Exam Registration <no-reply@example.com>',
   },
+  // smtp (SMTP_HOST) | brevo | sendgrid; empty = auto (smtp when SMTP_HOST is set, else console log).
+  mail: {
+    provider: (process.env.MAIL_PROVIDER || '').toLowerCase(),
+    from: process.env.MAIL_FROM || process.env.SMTP_FROM || 'Exam Registration <no-reply@example.com>',
+    brevoApiKey: process.env.BREVO_API_KEY || '',
+    sendgridApiKey: process.env.SENDGRID_API_KEY || '',
+  },
+  // msg91 | twilio; empty = console log.
+  sms: {
+    provider: (process.env.SMS_PROVIDER || '').toLowerCase(),
+    msg91AuthKey: process.env.MSG91_AUTH_KEY || '',
+    msg91OtpTemplateId: process.env.MSG91_OTP_TEMPLATE_ID || '',
+    msg91NotifyTemplateId: process.env.MSG91_NOTIFY_TEMPLATE_ID || '',
+    twilioSid: process.env.TWILIO_ACCOUNT_SID || '',
+    twilioToken: process.env.TWILIO_AUTH_TOKEN || '',
+    twilioFrom: process.env.TWILIO_FROM || '',
+  },
+  otp: {
+    // Channels verified at registration; empty disables OTP.
+    channels: list(process.env.OTP_CHANNELS ?? 'sms,email').filter((c) => ['sms', 'email'].includes(c)),
+    ttlMinutes: num(process.env.OTP_TTL_MINUTES, 10),
+    resendSeconds: num(process.env.OTP_RESEND_SECONDS, 30),
+    maxAttempts: num(process.env.OTP_MAX_ATTEMPTS, 5),
+  },
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID || '',
+    keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  },
+  // Demo payments/OTP codes are shown on screen when no provider keys are set (never in production).
+  demoMode: bool(process.env.DEMO_MODE, (process.env.NODE_ENV || 'development') !== 'production'),
 };
 
 export function assertSecureConfig() {

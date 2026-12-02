@@ -1,70 +1,80 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui.jsx';
 import { api, errorMessage } from '../lib/api.js';
 
 export function ForgotPassword() {
-  const [f, setF] = useState({ email: '', dob: '' });
-  const [msg, setMsg] = useState('');
-  const [devToken, setDevToken] = useState('');
+  const nav = useNavigate();
+  const [f, setF] = useState({ login: '', dob: '', otp: '', newPassword: '', confirm: '' });
+  const [otp, setOtp] = useState(null);
   const [error, setError] = useState('');
-  async function submit(e) {
-    e.preventDefault();
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  async function run(fn) {
+    setBusy(true);
     setError('');
     try {
-      const r = await api.post('/auth/forgot-password', f);
-      setMsg('If the details match an account, a reset link has been sent to the email address.');
-      setDevToken(r.data.devResetToken || '');
+      await fn();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
+  const sendOtp = () =>
+    run(async () => {
+      const r = await api.post('/auth/forgot-password', { login: f.login, dob: f.dob || undefined });
+      setOtp(r.data.otp);
+    });
+
+  function submit(e) {
+    e.preventDefault();
+    if (!otp) return sendOtp();
+    if (f.newPassword !== f.confirm) return setError('Passwords do not match');
+    run(async () => {
+      await api.post('/auth/reset-password', { login: f.login, otp: f.otp, newPassword: f.newPassword });
+      nav('/login', { state: { message: 'Password changed. Log in with your new password.' } });
+    });
+  }
+
   return (
     <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
       <h1 className="h1">Forgot password</h1>
       <Alert>{error}</Alert>
-      <Alert kind="success">{msg}</Alert>
-      {devToken && (
-        <Alert kind="info">
-          Email is not configured (dev mode).{' '}
-          <Link className="link" to={`/reset-password?token=${devToken}`}>
-            Open reset link
-          </Link>
-        </Alert>
+      <Field label="OTR number / email / mobile" required>
+        <input className="input" value={f.login} onChange={set('login')} disabled={Boolean(otp)} required />
+      </Field>
+      <Field label="Date of birth" required hint="As given at registration">
+        <input className="input" type="date" value={f.dob} onChange={set('dob')} disabled={Boolean(otp)} required />
+      </Field>
+      {otp && (
+        <>
+          <Alert kind="success">OTP sent to your registered {otp.channel === 'sms' ? 'mobile' : 'email'} {otp.sentTo}.</Alert>
+          {otp.devCode && <Alert kind="info">Demo mode, no {otp.channel === 'sms' ? 'SMS' : 'email'} provider configured: OTP is {otp.devCode}</Alert>}
+          <Field label="OTP" required>
+            <input className="input font-mono tracking-widest" value={f.otp} onChange={(e) => setF({ ...f, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required />
+          </Field>
+          <Field label="New password" required hint="Min 8 characters with a letter and a digit">
+            <input className="input" type="password" value={f.newPassword} onChange={set('newPassword')} minLength={8} autoComplete="new-password" required />
+          </Field>
+          <Field label="Confirm new password" required>
+            <input className="input" type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" required />
+          </Field>
+        </>
       )}
-      <Field label="Registered email" required>
-        <input className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
-      </Field>
-      <Field label="Date of birth" required>
-        <input className="input" type="date" value={f.dob} onChange={(e) => setF({ ...f, dob: e.target.value })} required />
-      </Field>
-      <button className="btn-primary w-full">Send reset link</button>
+      <button className="btn-primary w-full" disabled={busy}>
+        {otp ? 'Reset password' : 'Send OTP'}
+      </button>
+      {otp && (
+        <button type="button" className="link text-sm" onClick={sendOtp} disabled={busy}>
+          Resend OTP
+        </button>
+      )}
     </form>
   );
 }
 
 export function ResetPassword() {
-  const [params] = useSearchParams();
-  const nav = useNavigate();
-  const [pw, setPw] = useState('');
-  const [error, setError] = useState('');
-  async function submit(e) {
-    e.preventDefault();
-    try {
-      await api.post('/auth/reset-password', { token: params.get('token') || '', newPassword: pw });
-      nav('/login');
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }
-  return (
-    <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
-      <h1 className="h1">Set a new password</h1>
-      <Alert>{error}</Alert>
-      <Field label="New password" required hint="Min 8 characters with a letter and a digit">
-        <input className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} minLength={8} required />
-      </Field>
-      <button className="btn-primary w-full">Reset password</button>
-    </form>
-  );
+  return <Navigate to="/forgot-password" replace />;
 }
