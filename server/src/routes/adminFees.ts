@@ -171,7 +171,7 @@ r.get('/reports/fees', requirePerm('fees'), async (req, res) => {
     ]),
     // Reconciliation: gateway payments captured but not the one recorded on the application (duplicate / orphan) -> refund candidates.
     Payment.aggregate([
-      { $match: { ...payMatch, status: 'paid' } },
+      { $match: { ...payMatch, status: 'paid', purpose: { $ne: 'objection' } } },
       { $lookup: { from: 'applications', localField: 'application', foreignField: '_id', as: 'app' } },
       { $unwind: '$app' },
       { $match: { $expr: { $or: [{ $ne: ['$app.feeStatus', 'paid'] }, { $ne: ['$app.paymentRef', '$paymentId'] }] } } },
