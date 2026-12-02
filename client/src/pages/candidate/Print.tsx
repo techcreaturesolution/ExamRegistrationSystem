@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import SecureImage from '../../components/SecureImage';
 import { Alert, Spinner } from '../../components/ui';
@@ -6,11 +6,17 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useMeta } from '../../lib/meta';
 import { addressText, CATEGORY_LABELS, EDU_LABELS, fmtDate, fmtDateTime, fullName, GENDER_LABELS, inr, MARITAL_LABELS, resultText } from '../../lib/format';
-import type { Application } from '../../lib/types';
+import type { Application, Education, Exam, Experience, Snapshot } from '../../lib/types';
 
-const yn = (v) => (v ? 'Yes' : 'No');
+// Printed sheets are only rendered for confirmed applications, which always carry a snapshot.
+type PrintableApp = Application & { snapshot: Snapshot };
+interface SheetProps {
+  app: PrintableApp;
+}
 
-function SheetHeader({ title, exam }) {
+const yn = (v: unknown) => (v ? 'Yes' : 'No');
+
+function SheetHeader({ title, exam }: { title: string; exam: Exam }) {
   const meta = useMeta();
   return (
     <div className="mb-4 border-b-2 border-black pb-2 text-center">
@@ -23,7 +29,7 @@ function SheetHeader({ title, exam }) {
   );
 }
 
-function Images({ docs, compact }) {
+function Images({ docs, compact = false }: { docs: Snapshot['documents']; compact?: boolean }) {
   const cls = compact ? 'h-28 w-24' : 'h-36 w-28';
   return (
     <div className="flex flex-col items-center gap-2">
@@ -39,7 +45,7 @@ function Images({ docs, compact }) {
   );
 }
 
-export function ApplicationSheet({ app }) {
+export function ApplicationSheet({ app }: SheetProps) {
   const s = app.snapshot;
   const p = s.personal || {};
   const corr = s.address?.correspondence || {};
@@ -58,7 +64,7 @@ export function ApplicationSheet({ app }) {
             </tr>
             <tr>
               <th>OTR No.</th>
-              <td className="font-mono">{s.user.registrationNo}</td>
+              <td className="font-mono">{s.user?.registrationNo}</td>
               <th>Post</th>
               <td>{app.exam.postName}</td>
             </tr>
@@ -106,9 +112,9 @@ export function ApplicationSheet({ app }) {
             </tr>
             <tr>
               <th>Mobile</th>
-              <td>{s.user.mobile}</td>
+              <td>{s.user?.mobile}</td>
               <th>Email</th>
-              <td className="break-all">{s.user.email}</td>
+              <td className="break-all">{s.user?.email}</td>
             </tr>
             <tr>
               <th>Identification mark</th>
@@ -146,7 +152,7 @@ export function ApplicationSheet({ app }) {
           </tr>
         </thead>
         <tbody>
-          {s.education.map((e) => (
+          {s.education.map((e: Education) => (
             <tr key={e._id}>
               <td>{EDU_LABELS[e.level ?? '']}</td>
               <td>{[e.courseName, e.subject].filter(Boolean).join(' – ')}</td>
@@ -176,7 +182,7 @@ export function ApplicationSheet({ app }) {
               </tr>
             </thead>
             <tbody>
-              {s.experience.map((x) => (
+              {s.experience.map((x: Experience) => (
                 <tr key={x._id}>
                   <td>{x.employer}</td>
                   <td>{x.designation}</td>
@@ -215,7 +221,7 @@ export function ApplicationSheet({ app }) {
   );
 }
 
-function ChallanCopy({ app, copy }) {
+function ChallanCopy({ app, copy }: SheetProps & { copy: string }) {
   const s = app.snapshot;
   return (
     <div className="min-w-0 border border-dashed border-black p-2">
@@ -261,7 +267,7 @@ function ChallanCopy({ app, copy }) {
   );
 }
 
-export function ChallanSheet({ app }) {
+export function ChallanSheet({ app }: SheetProps) {
   return (
     <div className="sheet">
       <SheetHeader title="Fee Payment Challan" exam={app.exam} />
@@ -275,7 +281,7 @@ export function ChallanSheet({ app }) {
   );
 }
 
-export function CallLetterSheet({ app }) {
+export function CallLetterSheet({ app }: SheetProps) {
   const s = app.snapshot;
   return (
     <div className="sheet">
@@ -351,7 +357,7 @@ export function CallLetterSheet({ app }) {
   );
 }
 
-const SHEETS = { application: ApplicationSheet, challan: ChallanSheet, 'call-letter': CallLetterSheet };
+const SHEETS: Record<string, (p: SheetProps) => ReactElement> = { application: ApplicationSheet, challan: ChallanSheet, 'call-letter': CallLetterSheet };
 
 export function PrintPage() {
   const { type, id } = useParams();
@@ -359,13 +365,13 @@ export function PrintPage() {
   const [app, setApp] = useState<Application | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    const url = user.role === 'admin' ? `/admin/applications/${id}` : type === 'call-letter' ? `/applications/${id}/call-letter` : `/applications/${id}`;
+    const url = user?.role === 'admin' ? `/admin/applications/${id}` : type === 'call-letter' ? `/applications/${id}/call-letter` : `/applications/${id}`;
     api
       .get(url)
       .then((r) => setApp(r.data.application))
       .catch((e) => setError(errorMessage(e)));
-  }, [id, type, user.role]);
-  const Sheet = SHEETS[type];
+  }, [id, type, user?.role]);
+  const Sheet = SHEETS[type ?? ''];
   if (!Sheet) return <Alert>Unknown document</Alert>;
   if (error) return <Alert>{error}</Alert>;
   if (!app) return <Spinner />;
@@ -381,7 +387,7 @@ export function PrintPage() {
           Print / Save as PDF
         </button>
       </div>
-      <Sheet app={app} />
+      <Sheet app={app as PrintableApp} />
     </div>
   );
 }

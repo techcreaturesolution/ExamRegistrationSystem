@@ -170,7 +170,7 @@ export interface Snapshot {
   email?: string;
   mobile?: string;
   registrationNo?: string;
-  user?: Pick<User, 'name'>;
+  user?: Pick<User, 'name' | 'registrationNo' | 'email' | 'mobile'>;
 }
 
 export interface Eligibility {
