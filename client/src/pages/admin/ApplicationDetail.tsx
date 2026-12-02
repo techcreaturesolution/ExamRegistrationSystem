@@ -4,11 +4,11 @@ import { Alert, Badge, Field, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage, openFile } from '../../lib/api';
 import { EDU_LABELS, fmtDateTime, inr } from '../../lib/format';
 import { ApplicationSheet } from '../candidate/Print';
-import type { Application, Payment } from '../../lib/types';
+import type { AdminApplication, Payment } from '../../lib/types';
 
 export default function ApplicationDetail() {
   const { id } = useParams();
-  const [a, setA] = useState<Application | null>(null);
+  const [a, setA] = useState<AdminApplication | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -32,7 +32,7 @@ export default function ApplicationDetail() {
   useEffect(() => {
     load();
   }, [load]);
-  async function act(fn, ok) {
+  async function act(fn: () => Promise<unknown>, ok: string) {
     setError('');
     setMsg('');
     try {
@@ -115,9 +115,9 @@ export default function ApplicationDetail() {
             <div className="h2">Uploaded marksheets</div>
             {a.snapshot.education.map((e) => (
               <div key={e._id} className="flex items-center justify-between text-sm">
-                <span>{EDU_LABELS[e.level]}</span>
+                <span>{EDU_LABELS[e.level ?? '']}</span>
                 {e.marksheet ? (
-                  <button className="link" onClick={() => openFile(e.marksheet).catch((err) => setError(errorMessage(err)))}>
+                  <button className="link" onClick={() => openFile(e.marksheet!).catch((err) => setError(errorMessage(err)))}>
                     View
                   </button>
                 ) : (
@@ -203,7 +203,7 @@ export default function ApplicationDetail() {
             ]
               .filter((x) => x[2])
               .map(([k, label]) => (
-                <button key={k} className="btn-secondary btn-sm" onClick={() => downloadFile(`/admin/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`).catch((e) => setError(errorMessage(e)))}>
+                <button key={String(k)} className="btn-secondary btn-sm" onClick={() => downloadFile(`/admin/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`).catch((e) => setError(errorMessage(e)))}>
                   ⬇ {label}
                 </button>
               ))}

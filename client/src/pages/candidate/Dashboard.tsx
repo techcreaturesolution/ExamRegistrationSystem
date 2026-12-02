@@ -27,9 +27,9 @@ export default function Dashboard() {
       <div className="card flex flex-wrap items-center gap-5">
         <SecureImage id={profile.profile.documents?.photo} alt="Photo" className="h-28 w-24 rounded border border-slate-200" placeholder="No photo" />
         <div className="flex-1">
-          <h1 className="h1">{user.name}</h1>
+          <h1 className="h1">{user?.name}</h1>
           <div className="text-sm text-slate-600">
-            OTR No. <b className="font-mono">{user.registrationNo}</b> · {user.email} · {user.mobile}
+            OTR No. <b className="font-mono">{user?.registrationNo}</b> · {user?.email} · {user?.mobile}
           </div>
           <div className="mt-3 h-2 w-full max-w-md rounded-full bg-slate-100">
             <div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(done / sections.length) * 100}%` }} />

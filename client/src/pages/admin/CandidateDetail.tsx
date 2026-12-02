@@ -26,7 +26,7 @@ export default function CandidateDetail() {
   const docs = d.profile?.documents || {};
   async function toggle() {
     try {
-      await api.patch(`/admin/candidates/${id}/status`, { status: d.user.status === 'active' ? 'disabled' : 'active' });
+      await api.patch(`/admin/candidates/${id}/status`, { status: d!.user.status === 'active' ? 'disabled' : 'active' });
       load();
     } catch (e) {
       setError(errorMessage(e));
@@ -55,9 +55,9 @@ export default function CandidateDetail() {
             {d.user.email} · {d.user.mobile}
           </Row>
           <Row label="DOB / Gender">
-            {fmtDate(p.dob)} · {GENDER_LABELS[p.gender]}
+            {fmtDate(p.dob)} · {GENDER_LABELS[p.gender ?? '']}
           </Row>
-          <Row label="Category">{CATEGORY_LABELS[p.category]}</Row>
+          <Row label="Category">{CATEGORY_LABELS[p.category ?? '']}</Row>
           <Row label="Father / Mother">{[p.fatherName, p.motherName].filter(Boolean).join(' / ')}</Row>
           <Row label="Address">{addressText(d.profile?.address?.correspondence)}</Row>
           {d.gaps.length > 0 && <Row label="Pending">{d.gaps.map((g) => g.message).join('; ')}</Row>}
@@ -69,13 +69,13 @@ export default function CandidateDetail() {
           <tbody>
             {(d.profile?.education || []).map((e) => (
               <tr key={e._id}>
-                <td>{EDU_LABELS[e.level]}</td>
+                <td>{EDU_LABELS[e.level ?? '']}</td>
                 <td>{e.boardUniversity}</td>
                 <td>{e.passingYear}</td>
                 <td>{resultText(e)}</td>
                 <td>
                   {e.marksheet ? (
-                    <button className="link" onClick={() => openFile(e.marksheet).catch((err) => setError(errorMessage(err)))}>
+                    <button className="link" onClick={() => openFile(e.marksheet!).catch((err) => setError(errorMessage(err)))}>
                       Marksheet
                     </button>
                   ) : (

@@ -1,11 +1,46 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Field, Spinner } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { CATEGORY_LABELS, EDU_LABELS, isoDate } from '../../lib/format';
+import type { Exam } from '../../lib/types';
 
 const CATS = Object.keys(CATEGORY_LABELS);
-const blank = {
+
+// Form values are kept as typed by the admin (number inputs give strings); the server coerces them.
+type NumIn = number | string;
+interface ExamFormState {
+  advtNo: string;
+  title: string;
+  department: string;
+  postName: string;
+  description: string;
+  totalPosts: NumIn;
+  applyStart: string;
+  applyEnd: string;
+  feeLastDate: string;
+  examDate: string;
+  fee: Record<string, NumIn>;
+  pwdFeeExempt: boolean;
+  femaleFeeExempt: boolean;
+  ageMin: NumIn;
+  ageMax: NumIn;
+  ageAsOn: string;
+  ageRelaxation: Record<string, NumIn>;
+  minQualification: string;
+  minPercentage: NumIn;
+  domicileRequired: boolean;
+  examCenters: string[];
+  notificationUrl: string;
+  _id?: string;
+  __v?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  status?: string;
+  callLetterReleased?: boolean;
+}
+
+const blank: ExamFormState = {
   advtNo: '',
   title: '',
   department: '',
@@ -33,14 +68,14 @@ const blank = {
 export default function ExamForm() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [f, setF] = useState(id ? null : blank);
+  const [f, setF] = useState<ExamFormState | null>(id ? null : blank);
   const [centers, setCenters] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!id) return;
     api
-      .get(`/admin/exams/${id}`)
+      .get<{ exam: Exam }>(`/admin/exams/${id}`)
       .then((r) => {
         const e = r.data.exam;
         setF({ ...blank, ...e, applyStart: isoDate(e.applyStart), applyEnd: isoDate(e.applyEnd), feeLastDate: isoDate(e.feeLastDate), examDate: isoDate(e.examDate), ageAsOn: isoDate(e.ageAsOn), fee: { ...blank.fee, ...e.fee }, ageRelaxation: { ...blank.ageRelaxation, ...e.ageRelaxation } });
@@ -49,11 +84,12 @@ export default function ExamForm() {
       .catch((e) => setError(errorMessage(e)));
   }, [id]);
   if (!f) return error ? <Alert>{error}</Alert> : <Spinner />;
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
-  async function submit(e) {
+  const set = (k: keyof ExamFormState) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value });
+  async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError('');
+    if (!f) return;
     const { _id, __v, createdAt, updatedAt, status, callLetterReleased, ...rest } = f;
     void [_id, __v, createdAt, updatedAt, status, callLetterReleased];
     // Application window: start of start day to end of last day.

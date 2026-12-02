@@ -20,7 +20,7 @@ export default function Exams() {
   useEffect(() => {
     load();
   }, [load]);
-  async function act(fn, ok) {
+  async function act<T>(fn: () => Promise<{ data: T }>, ok: string | ((d: T) => string)) {
     setError('');
     setMsg('');
     try {
@@ -31,13 +31,13 @@ export default function Exams() {
       setError(errorMessage(e));
     }
   }
-  function assignRolls(e) {
+  function assignRolls(e: AdminExam) {
     const prefix = window.prompt('Roll number prefix (optional)', e.advtNo.replace(/[^A-Z]/gi, '').slice(0, 4).toUpperCase());
     if (prefix === null) return;
     const startFrom = window.prompt('Start from number', '100001');
     if (!startFrom) return;
     const reportingTime = window.prompt('Reporting time (optional)', '09:30 AM') || '';
-    act(() => api.post(`/admin/exams/${e._id}/roll-numbers`, { prefix, startFrom, reportingTime }), (d) => `Assigned ${d.assigned} roll number(s) to verified applications`);
+    act(() => api.post(`/admin/exams/${e._id}/roll-numbers`, { prefix, startFrom, reportingTime }), (d: { assigned: number }) => `Assigned ${d.assigned} roll number(s) to verified applications`);
   }
   if (!exams) return error ? <Alert>{error}</Alert> : <Spinner />;
   return (

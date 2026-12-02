@@ -9,7 +9,8 @@ export type DocKind = 'photo' | 'signature' | 'thumb' | 'marksheet' | 'certifica
 export type GatewayCode = 'razorpay' | 'payu' | 'ccavenue' | 'demo';
 
 export interface User {
-  _id: Id;
+  id: Id;
+  _id?: Id;
   role: 'candidate' | 'admin';
   registrationNo?: string;
   name: string;
@@ -40,13 +41,13 @@ export interface Exam {
   applyEnd: ISODate;
   feeLastDate?: ISODate;
   examDate?: ISODate;
-  fee: Partial<Record<Category, number>>;
+  fee: Record<string, number>;
   pwdFeeExempt: boolean;
   femaleFeeExempt: boolean;
   ageMin: number;
   ageMax: number;
   ageAsOn?: ISODate;
-  ageRelaxation: Partial<Record<Category | 'female' | 'pwd' | 'exServiceman', number>>;
+  ageRelaxation: Record<string, number>;
   minQualification: EduLevel;
   minPercentage: number;
   domicileRequired: boolean;
@@ -169,6 +170,7 @@ export interface Snapshot {
   email?: string;
   mobile?: string;
   registrationNo?: string;
+  user?: Pick<User, 'name'>;
 }
 
 export interface Eligibility {
@@ -199,6 +201,7 @@ export interface Application {
   eligibility?: Eligibility;
   confirmedAt?: ISODate;
   verifiedAt?: ISODate;
+  verifiedBy?: Id | Pick<User, 'name'>;
   remarks?: string;
   rollNo?: string;
   examCenter?: string;
@@ -297,6 +300,8 @@ export interface ApplicationDetail {
   live?: { eligibility: Eligibility; gaps: Gap[] };
 }
 
+export type AdminApplication = Omit<Application, 'user' | 'verifiedBy'> & { user: User; verifiedBy?: Pick<User, 'name'> };
+
 export type AdminExam = Exam & { applications: { total: number; confirmed: number } };
 
 export interface AdminStats {
@@ -311,7 +316,7 @@ export interface AdminApplicationList {
   total: number;
   page: number;
   limit: number;
-  applications: (Application & { user: User })[];
+  applications: AdminApplication[];
 }
 
 export type CandidateRow = User & { profileComplete: boolean };

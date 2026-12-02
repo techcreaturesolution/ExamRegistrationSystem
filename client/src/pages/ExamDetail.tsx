@@ -21,7 +21,7 @@ export default function ExamDetail() {
       .get(`/public/exams/${id}`)
       .then((r) => setExam(r.data.exam))
       .catch((e) => setError(errorMessage(e)));
-    if (user?.role === 'candidate') api.get('/applications').then((r) => setExisting(r.data.applications.find((a) => a.exam?._id === id) || null));
+    if (user?.role === 'candidate') api.get<{ applications: Application[] }>('/applications').then((r) => setExisting(r.data.applications.find((a) => a.exam?._id === id) || null));
   }, [id, user]);
 
   async function apply() {

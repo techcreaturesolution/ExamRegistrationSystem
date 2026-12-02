@@ -365,7 +365,7 @@ function EducationTab({ data, setData, rules }) {
                 ) : (
                   <tr key={e._id}>
                     <td>
-                      <div className="font-medium">{EDU_LABELS[e.level]}</div>
+                      <div className="font-medium">{EDU_LABELS[e.level ?? '']}</div>
                       <div className="text-xs text-slate-500">{[e.courseName, e.subject].filter(Boolean).join(' – ')}</div>
                     </td>
                     <td>
@@ -379,7 +379,7 @@ function EducationTab({ data, setData, rules }) {
                     <td>{resultText(e)}</td>
                     <td>
                       {e.marksheet && data.documents[e.marksheet] && (
-                        <button type="button" className="link mb-1 block text-xs" onClick={() => openFile(e.marksheet)}>
+                        <button type="button" className="link mb-1 block text-xs" onClick={() => openFile(e.marksheet!)}>
                           View ({Math.ceil(data.documents[e.marksheet].size / 1024)} KB)
                         </button>
                       )}
@@ -389,7 +389,7 @@ function EducationTab({ data, setData, rules }) {
                       <button className="btn-secondary btn-sm mr-1" onClick={() => setEditing(e._id)}>
                         Edit
                       </button>
-                      <button className="btn-secondary btn-sm" onClick={() => window.confirm(`Remove ${EDU_LABELS[e.level]}?`) && save(() => api.delete(`/profile/education/${e._id}`), 'Removed')}>
+                      <button className="btn-secondary btn-sm" onClick={() => window.confirm(`Remove ${EDU_LABELS[e.level ?? '']}?`) && save(() => api.delete(`/profile/education/${e._id}`), 'Removed')}>
                         Remove
                       </button>
                     </td>

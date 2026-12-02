@@ -21,7 +21,7 @@ export default function Applications() {
       .then((r) => setData(r.data))
       .catch((e) => setError(errorMessage(e)));
   }, [query]);
-  const setP = (k, v) => {
+  const setP = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);

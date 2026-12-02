@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Alert, Field } from '../components/ui';
 import { errorMessage } from '../lib/api';
@@ -11,7 +11,7 @@ export default function Login() {
   const [form, setForm] = useState({ login: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError('');

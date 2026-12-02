@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
@@ -17,7 +17,7 @@ export default function Register() {
   const [codes, setCodes] = useState({ sms: '', email: '' });
   const meta = useMeta();
   const channels = meta?.features?.otpChannels || [];
-  const set = (k) => (e) => {
+  const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setF({ ...f, [k]: e.target.value });
     if ((k === 'mobile' || k === 'email') && otp) setOtp(null);
   };

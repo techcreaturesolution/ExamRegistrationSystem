@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
@@ -10,9 +10,9 @@ export function ForgotPassword() {
   const [otp, setOtp] = useState<OtpIssued | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
-  async function run(fn) {
+  async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     setError('');
     try {

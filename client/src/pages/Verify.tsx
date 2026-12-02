@@ -51,7 +51,7 @@ export default function Verify() {
           <Row label="Post">{res.exam.postName}</Row>
           <Row label="Candidate">{res.candidateName}</Row>
           <Row label="Date of birth">{fmtDate(res.dob)}</Row>
-          <Row label="Category">{CATEGORY_LABELS[res.category] || res.category}</Row>
+          <Row label="Category">{CATEGORY_LABELS[res.category ?? ''] || res.category}</Row>
           <Row label="Application No.">{res.applicationNo}</Row>
           <Row label="Confirmation No.">{res.confirmationNo}</Row>
           <Row label="Application status">

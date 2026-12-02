@@ -1,3 +1,5 @@
+import type { User } from './lib/types';
+import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import { Spinner } from './components/ui';
@@ -23,12 +25,12 @@ import Register from './pages/Register';
 import StatusCheck from './pages/StatusCheck';
 import Verify from './pages/Verify';
 
-function Guard({ role, children }) {
+function Guard({ role, children }: { role?: User['role']; children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Spinner />;
   if (!user) return <Navigate to="/login" replace />;
   if (role && user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
-  return children;
+  return <>{children}</>;
 }
 
 export default function App() {

@@ -78,16 +78,16 @@ export function ApplicationSheet({ app }) {
               <th>Date of birth</th>
               <td>{fmtDate(p.dob)}</td>
               <th>Gender</th>
-              <td>{GENDER_LABELS[p.gender]}</td>
+              <td>{GENDER_LABELS[p.gender ?? '']}</td>
             </tr>
             <tr>
               <th>Category</th>
               <td>
-                {CATEGORY_LABELS[p.category]}
+                {CATEGORY_LABELS[p.category ?? '']}
                 {p.casteCertificateNo && ` (${p.casteCertificateNo})`}
               </td>
               <th>Marital status</th>
-              <td>{MARITAL_LABELS[p.maritalStatus]}</td>
+              <td>{MARITAL_LABELS[p.maritalStatus ?? '']}</td>
             </tr>
             <tr>
               <th>PwD</th>
@@ -148,7 +148,7 @@ export function ApplicationSheet({ app }) {
         <tbody>
           {s.education.map((e) => (
             <tr key={e._id}>
-              <td>{EDU_LABELS[e.level]}</td>
+              <td>{EDU_LABELS[e.level ?? '']}</td>
               <td>{[e.courseName, e.subject].filter(Boolean).join(' – ')}</td>
               <td>{e.boardUniversity}</td>
               <td>{e.seatNo}</td>
@@ -240,7 +240,7 @@ function ChallanCopy({ app, copy }) {
           </tr>
           <tr>
             <th>Category</th>
-            <td>{CATEGORY_LABELS[app.category]}</td>
+            <td>{CATEGORY_LABELS[app.category ?? '']}</td>
           </tr>
           <tr>
             <th>Amount</th>
@@ -302,7 +302,7 @@ export function CallLetterSheet({ app }) {
             <tr>
               <th>Category / Gender</th>
               <td>
-                {CATEGORY_LABELS[app.category]} / {GENDER_LABELS[s.personal.gender]}
+                {CATEGORY_LABELS[app.category ?? '']} / {GENDER_LABELS[s.personal.gender ?? '']}
               </td>
             </tr>
             <tr>
