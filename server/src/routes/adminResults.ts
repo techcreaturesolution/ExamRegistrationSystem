@@ -228,7 +228,11 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
     ops.push({ updateOne: { filter: { application: app._id }, update: { $set: set, $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1, ...(responses ? {} : { responses: 1, correct: 1, wrong: 1, blank: 1 }) } }, upsert: true } });
   }
   if (!body.dryRun && ops.length) {
+    // A roll number reassigned to another application leaves the old holder's row behind; drop it.
+    await Result.deleteMany({ exam: exam._id, rollNo: { $in: [...seen] }, application: { $nin: apps.map((a) => a._id) } });
     await Result.bulkWrite(ops);
+    // Any change (e.g. a candidate now absent) shifts everyone's ranks; compute again before publishing.
+    await Result.updateMany({ exam: exam._id }, { $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1 } });
     await audit(req, { action: 'results.upload', entity: 'exam', entityId: exam._id, summary: `Uploaded ${ops.length} score row(s) for ${exam.advtNo}${errors.length ? `, ${errors.length} rejected` : ''}` });
   }
   res.json({ saved: body.dryRun ? 0 : ops.length, valid: ops.length, errors: errors.slice(0, 200), errorCount: errors.length });
