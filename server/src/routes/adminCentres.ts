@@ -43,7 +43,9 @@ r.post('/centres', requirePerm('exams'), async (req, res) => {
 });
 
 r.patch('/centres/:id', requirePerm('exams'), async (req, res) => {
-  const body = centreSchema.partial().parse(req.body);
+  // partial() still fills defaults for omitted fields; keep only the fields that were sent.
+  const parsed = centreSchema.partial().parse(req.body);
+  const body = Object.fromEntries(Object.entries(parsed).filter(([k]) => Object.hasOwn(req.body || {}, k))) as typeof parsed;
   const centre = await Center.findById(req.params.id);
   if (!centre) throw new HttpError(404, 'Centre not found');
   if (body.code && body.code !== centre.code && (await Center.exists({ code: body.code }))) throw new HttpError(409, 'A centre with this code exists');
