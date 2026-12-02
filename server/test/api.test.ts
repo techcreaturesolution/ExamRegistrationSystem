@@ -527,7 +527,9 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
   const consent = await call(tok, 'POST', `/applications/${id}/consent`, { given: true, medium: 'English' });
   assert.equal(consent.status, 200, JSON.stringify(consent.data));
   assert.equal(consent.data.application.medium, 'English');
+  await Exam.updateOne({ _id: exam._id }, { examCenters: ['Nowhere'] }); // no master centre serves this exam
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, {})).data.assigned, 1);
+  assert.equal((await call(tok, 'GET', `/applications/${id}`)).data.application.examCenter, 'Ahmedabad', 'no centre master: preferred city is the centre');
 
   // Recovery of lost numbers
   const me = (await call(tok, 'GET', '/auth/me')).data.user;

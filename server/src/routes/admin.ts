@@ -172,6 +172,7 @@ r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
       continue;
     }
     if (seat) app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    else if (!centres.length) app.examCenter ||= app.preferredCenter || exam.examCenters[0] || '';
     if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
     // Only save if no overlapping batch has taken this application; retry on a roll number another batch just used.
     app.$where = { status: 'verified', rollNo: { $exists: false }, center: seat ? null : (app.center ?? null) };
