@@ -26,6 +26,7 @@ export default function Layout() {
           ['/admin/exams', 'Advertisements'],
           ['/admin/applications', 'Applications'],
           ['/admin/candidates', 'Candidates'],
+          ['/admin/centres', 'Centres'],
           ['/admin/fees', 'Fees', 'fees'],
           ['/admin/staff', 'Staff', 'staff'],
           ['/admin/audit', 'Audit log', 'audit'],

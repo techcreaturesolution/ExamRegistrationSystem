@@ -32,6 +32,12 @@ const examSchema = new mongoose.Schema(
     minPercentage: { type: Number, default: 0 },
     domicileRequired: { type: Boolean, default: false },
     examCenters: [String],
+    // Candidates may change their centre city in this window (before hall tickets are released).
+    centerChangeStart: Date,
+    centerChangeEnd: Date,
+    examTime: String,
+    reportingTime: String,
+    gateCloseTime: String,
     posts: [postSchema],
     questions: [questionSchema],
     mediums: [String],

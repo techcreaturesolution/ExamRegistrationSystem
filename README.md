@@ -30,6 +30,8 @@ Online candidate registration for recruitment examinations, modelled on Gujarat'
 ## Admin
 Dashboard counts, advertisement CRUD (draft → published → closed), application list with filters, search and CSV export. Admins can view full applications and marksheets, mark the fee paid (bank/challan ref.), verify or reject with remarks, assign roll numbers in bulk (verified applications, in confirmation order, centre = preferred centre), edit the centre/reporting time, release call letters, and enable/disable candidate logins.
 
+**Centres and hall tickets.** Under **Centres**, admins keep a centre master (code, name, address, city, district, seats). "Assign roll nos." gives each verified candidate, in confirmation order, a seat in the preferred city; when that city is full it moves to another city of the same district, then any other centre of the advertisement. Candidates left without a seat get no roll number until capacity is added. Seat counts are atomic, so two admins or candidates can never overfill a centre. An advertisement can open a centre-change window: candidates pick a new city with seats left until hall tickets are released. The **Seating** page per advertisement shows demand vs seats and gives each centre's attendance sheet (photo, signature, blanks for sign and thumb), seating CSV and bulk hall tickets. Candidates download the hall ticket PDF with centre, seat, exam/reporting/gate times, photo, signature and thumb.
+
 **Staff roles.** Every admin has a staff role; the server enforces it on each admin API and the web app hides actions the role can't use.
 
 | Role | Can do |

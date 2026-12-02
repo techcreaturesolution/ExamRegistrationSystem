@@ -53,7 +53,7 @@ r.get('/applications/:id/pdf/:kind', async (req, res) => {
   const kind = String(req.params.kind);
   if (!isPdfKind(kind)) throw new HttpError(400, 'Unknown document');
   // Admins may print a call letter before release (to check it); other rules still apply.
-  const why = pdfAvailable(kind, kind === 'call-letter' ? { ...app.toObject(), exam: { ...app.exam.toObject(), callLetterReleased: true } } : app);
+  const why = pdfAvailable(kind, kind === 'call-letter' || kind === 'hall-ticket' ? { ...app.toObject(), exam: { ...app.exam.toObject(), callLetterReleased: true } } : app);
   if (why) throw new HttpError(400, why);
   const payment = kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
   res.type('application/pdf').attachment(pdfFileName(kind, app)).send(await renderPdf(kind, app, { payment }));
@@ -63,7 +63,8 @@ r.get('/exams/:id/call-letters.pdf', async (req, res) => {
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Advertisement not found');
   const filter: Record<string, any> = { exam: exam._id, status: 'verified', rollNo: { $type: 'string' } };
-  if (req.query.center) filter.examCenter = String(req.query.center);
+  if (req.query.centre && mongoose.isValidObjectId(req.query.centre)) filter.center = String(req.query.centre);
+  else if (req.query.center) filter.examCenter = String(req.query.center);
   const apps = await Application.find(filter).sort({ rollNo: 1 }).limit(MAX_BULK + 1);
   if (!apps.length) throw new HttpError(400, 'No verified applications with roll numbers');
   if (apps.length > MAX_BULK) throw new HttpError(400, `More than ${MAX_BULK} call letters; filter by centre`);

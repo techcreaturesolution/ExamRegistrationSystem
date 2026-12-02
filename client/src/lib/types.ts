@@ -82,6 +82,11 @@ export interface Exam {
   certificateValidFrom?: ISODate;
   consentRequired: boolean;
   consentEnd?: ISODate;
+  centerChangeStart?: ISODate;
+  centerChangeEnd?: ISODate;
+  examTime?: string;
+  reportingTime?: string;
+  gateCloseTime?: string;
   status: 'draft' | 'published' | 'closed';
   callLetterReleased: boolean;
   isOpen?: boolean;
@@ -252,10 +257,26 @@ export interface Application {
   verifiedBy?: Id | Pick<User, 'name'>;
   remarks?: string;
   rollNo?: string;
+  center?: Id;
+  seatNo?: number;
+  centerOverflow?: boolean;
+  centerChanges?: number;
   examCenter?: string;
   examCenterAddress?: string;
   reportingTime?: string;
   createdAt?: ISODate;
+}
+
+export interface Center {
+  _id: Id;
+  code: string;
+  name: string;
+  address?: string;
+  city: string;
+  district: string;
+  capacity: number;
+  order: number;
+  active: boolean;
 }
 
 export interface Payment {

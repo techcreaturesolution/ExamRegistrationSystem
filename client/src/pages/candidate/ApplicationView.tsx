@@ -1,3 +1,4 @@
+import CentreChange from '../../components/CentreChange';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Row, Spinner } from '../../components/ui';
@@ -76,7 +77,7 @@ const PDFS = [
   ['application', 'Application form'],
   ['challan', 'Fee challan'],
   ['receipt', 'Fee receipt'],
-  ['call-letter', 'Call letter'],
+  ['hall-ticket', 'Hall ticket'],
 ];
 
 export default function ApplicationView() {
@@ -208,6 +209,7 @@ export default function ApplicationView() {
               </Row>
             )}
             {a.rollNo && exam.callLetterReleased && <Row label="Roll No.">{a.rollNo}</Row>}
+            {a.rollNo && exam.callLetterReleased && a.examCenter && <Row label="Exam centre">{`${a.examCenter}${a.seatNo ? `, seat ${a.seatNo}` : ''}${a.examCenterAddress ? ` – ${a.examCenterAddress}` : ''}`}</Row>}
             {a.remarks && <Row label="Remarks">{a.remarks}</Row>}
           </div>
         </div>
@@ -337,6 +339,7 @@ export default function ApplicationView() {
         </div>
       )}
 
+      {exam.centerChangeStart && ['confirmed', 'verified'].includes(a.status) && <CentreChange appId={String(a._id)} current={a.preferredCenter} examCenter={a.examCenter} overflow={a.centerOverflow} onChanged={load} />}
       {canWithdraw && (
         <details className="card">
           <summary className="cursor-pointer font-semibold text-rose-700">Withdraw candidature</summary>
@@ -365,7 +368,7 @@ export default function ApplicationView() {
         <div className="card space-y-3">
           <div className="h2">Print / download</div>
           <div className="flex flex-wrap gap-2">
-            {PDFS.filter(([k]) => (a.status === 'withdrawn' && k !== 'application' && k !== 'receipt' ? false : k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'call-letter' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
+            {PDFS.filter(([k]) => (a.status === 'withdrawn' && k !== 'application' && k !== 'receipt' ? false : k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'hall-ticket' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
               <button key={k} className="btn-secondary" disabled={busy} onClick={() => act(() => downloadFile(`/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`))}>
                 ⬇ {label} (PDF)
               </button>
@@ -382,7 +385,7 @@ export default function ApplicationView() {
             )}
             {a.status === 'verified' && a.rollNo && exam.callLetterReleased && (
               <Link className="btn-success" to={`/print/call-letter/${a._id}`}>
-                Download call letter
+                Print call letter
               </Link>
             )}
           </div>
