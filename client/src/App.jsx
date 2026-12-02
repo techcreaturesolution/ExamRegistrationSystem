@@ -9,6 +9,7 @@ import AdminCandidates from './pages/admin/Candidates.jsx';
 import AdminDashboard from './pages/admin/Dashboard.jsx';
 import AdminExamForm from './pages/admin/ExamForm.jsx';
 import AdminExams from './pages/admin/Exams.jsx';
+import AdminFees from './pages/admin/Fees.jsx';
 import ApplicationView from './pages/candidate/ApplicationView.jsx';
 import Applications from './pages/candidate/Applications.jsx';
 import Dashboard from './pages/candidate/Dashboard.jsx';
@@ -20,6 +21,7 @@ import Home from './pages/Home.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import StatusCheck from './pages/StatusCheck.jsx';
+import Verify from './pages/Verify.jsx';
 
 function Guard({ role, children }) {
   const { user, loading } = useAuth();
@@ -40,6 +42,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/status" element={<StatusCheck />} />
+        <Route path="/verify/:code?" element={<Verify />} />
 
         <Route path="/dashboard" element={<Guard role="candidate"><Dashboard /></Guard>} />
         <Route path="/profile" element={<Guard role="candidate"><Profile /></Guard>} />
@@ -53,6 +56,7 @@ export default function App() {
         <Route path="/admin/exams/:id" element={<Guard role="admin"><AdminExamForm /></Guard>} />
         <Route path="/admin/applications" element={<Guard role="admin"><AdminApplications /></Guard>} />
         <Route path="/admin/applications/:id" element={<Guard role="admin"><AdminApplicationDetail /></Guard>} />
+        <Route path="/admin/fees" element={<Guard role="admin"><AdminFees /></Guard>} />
         <Route path="/admin/candidates" element={<Guard role="admin"><AdminCandidates /></Guard>} />
         <Route path="/admin/candidates/:id" element={<Guard role="admin"><AdminCandidateDetail /></Guard>} />
         <Route path="*" element={<div className="card text-center">Page not found</div>} />

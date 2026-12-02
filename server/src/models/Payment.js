@@ -6,7 +6,7 @@ const paymentSchema = new mongoose.Schema(
   {
     application: { type: ObjectId, ref: 'Application', required: true, index: true },
     user: { type: ObjectId, ref: 'User', required: true },
-    provider: { type: String, enum: ['razorpay', 'demo'], required: true },
+    provider: { type: String, enum: ['razorpay', 'payu', 'ccavenue', 'demo'], required: true },
     orderId: { type: String, required: true, unique: true },
     paymentId: String,
     amount: { type: Number, required: true },
@@ -14,6 +14,11 @@ const paymentSchema = new mongoose.Schema(
     status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: 'created' },
     error: String,
     paidAt: Date,
+    lastCheckedAt: Date,
+    refundId: String,
+    refundReason: String,
+    refundedAt: Date,
+    refundedBy: { type: ObjectId, ref: 'User' },
   },
   { timestamps: true },
 );

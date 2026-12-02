@@ -37,7 +37,18 @@ Checks: `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run bu
 | Feature | Provider (set in `server/.env`) | Without keys (demo mode) |
 |---|---|---|
 | Online fee payment | Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Set `RAZORPAY_WEBHOOK_SECRET` and point the webhook to `/api/webhooks/razorpay` (events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`) | Simulated gateway; challan payment still works |
+| PayU | `PAYU_KEY`, `PAYU_SALT` (`PAYU_TEST_MODE=false` for live). Return URL `/api/payments/payu/return` | Not offered |
+| CCAvenue | `CCAVENUE_MERCHANT_ID`, `CCAVENUE_ACCESS_CODE`, `CCAVENUE_WORKING_KEY` (`CCAVENUE_TEST_MODE=false` for live). Return URL `/api/payments/ccavenue/return` | Not offered |
 | OTP at registration (mobile + email) and password reset | SMS: `SMS_PROVIDER=msg91` (DLT flow templates) or `twilio`. Email: as below | OTP is printed in the server log and shown on screen |
 | Email (OTR number, OTP, confirmation, fee receipt) | `SMTP_*`, or `MAIL_PROVIDER=brevo` / `sendgrid` with an API key | Mail is printed in the server log |
 
 Demo mode is on by default outside `NODE_ENV=production`. In production without a provider, OTP requests return 503 and only challan payment is offered. Card, UPI and net-banking checkout is handled by Razorpay. The server creates the order, then checks the checkout signature and the webhook HMAC before marking the fee paid.
+
+## Prints, verification and fee administration
+
+- **PDF downloads** (server-generated, A4): application form, 3-part challan, fee receipt and call letter from the candidate's application page; admins can also download them and a bulk call-letter PDF per advertisement (optionally per centre).
+- **QR verification**: every PDF carries a QR code and code that opens `/verify/<code>` and shows the board's current record, so altered prints can be spotted.
+- **Payments**: candidates choose among the configured gateways; open or failed orders can be re-checked with the gateway. Admins can re-check and refund payments from the application page.
+- **Fees page** (admin): collection by status, mode, category, day and advertisement; gateway transaction totals; reconciliation lists (duplicate/unmatched gateway payments, online fees without a captured transaction); CSV export; and bank challan file import (`challanNo,amount,bankRef,paidDate`) with a dry-run check.
+
+PayU and CCAvenue are implemented from their public integration docs and have not been tested against live merchant accounts.

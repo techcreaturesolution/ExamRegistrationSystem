@@ -7,7 +7,8 @@ import { env } from '../config/env.js';
 import { buildSnapshot, newApplicationNo, newConfirmationNo } from '../services/applications.js';
 import { checkEligibility } from '../services/eligibility.js';
 import { notify } from '../services/notify.js';
-import { assertPayable, checkoutSignatureValid, completePayment, createOrder } from '../services/payments.js';
+import { assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
+import { pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { profileGaps } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
@@ -111,9 +112,10 @@ r.get('/:id/payments', async (req, res) => {
 });
 
 r.post('/:id/payment/order', async (req, res) => {
+  const body = z.object({ provider: z.enum(['razorpay', 'payu', 'ccavenue', 'demo']).optional() }).parse(req.body || {});
   const app = await ownApplication(req);
   assertPayable(app);
-  const payment = await createOrder(app);
+  const payment = await createOrder(app, body.provider);
   res.status(201).json({
     provider: payment.provider,
     keyId: payment.provider === 'razorpay' ? env.razorpay.keyId : undefined,
@@ -123,7 +125,16 @@ r.post('/:id/payment/order', async (req, res) => {
     name: env.orgName,
     description: `Fee – ${app.exam.advtNo} (${app.applicationNo})`,
     prefill: { name: req.user.name, email: req.user.email, contact: req.user.mobile },
+    redirect: redirectCheckout(payment, app, req.user),
   });
+});
+
+r.post('/:id/payment/:orderId/recheck', async (req, res) => {
+  const app = await ownApplication(req);
+  const payment = await Payment.findOne({ orderId: req.params.orderId, application: app._id });
+  if (!payment) throw new HttpError(404, 'Payment order not found');
+  await recheckPayment(payment);
+  res.json({ payment, application: await Application.findById(app._id).populate('exam') });
 });
 
 r.post('/:id/payment/verify', async (req, res) => {
@@ -149,6 +160,15 @@ r.get('/:id/call-letter', async (req, res) => {
   const app = await ownApplication(req);
   if (app.status !== 'verified' || !app.rollNo || !app.exam.callLetterReleased) throw new HttpError(400, 'Call letter is not available yet');
   res.json({ application: app });
+});
+
+r.get('/:id/pdf/:kind', async (req, res) => {
+  const app = await ownApplication(req);
+  const why = pdfAvailable(req.params.kind, app);
+  if (why) throw new HttpError(400, why);
+  const payment = req.params.kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
+  const pdf = await renderPdf(req.params.kind, app, { payment });
+  res.type('application/pdf').attachment(pdfFileName(req.params.kind, app)).send(pdf);
 });
 
 export default r;

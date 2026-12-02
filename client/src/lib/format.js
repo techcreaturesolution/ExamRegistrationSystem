@@ -19,6 +19,9 @@ export const STATUS = {
   published: { label: 'Published', cls: 'bg-emerald-100 text-emerald-800' },
   closed: { label: 'Closed', cls: 'bg-slate-200 text-slate-700' },
   open: { label: 'Open', cls: 'bg-emerald-100 text-emerald-800' },
+  created: { label: 'Started', cls: 'bg-slate-100 text-slate-700' },
+  failed: { label: 'Failed', cls: 'bg-rose-100 text-rose-800' },
+  refunded: { label: 'Refunded', cls: 'bg-violet-100 text-violet-800' },
 };
 
 export const fullName = (p = {}) => [p.surname, p.firstName, p.middleName].filter(Boolean).join(' ');

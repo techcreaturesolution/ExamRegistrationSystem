@@ -17,6 +17,7 @@ import authRoutes from './routes/auth.js';
 import examRoutes from './routes/exams.js';
 import fileRoutes from './routes/files.js';
 import profileRoutes from './routes/profile.js';
+import gatewayReturnRoutes from './routes/gatewayReturns.js';
 import { razorpayWebhook } from './routes/webhooks.js';
 
 export function createApp() {
@@ -37,6 +38,7 @@ export function createApp() {
     }),
   );
   app.post('/api/webhooks/razorpay', express.raw({ type: '*/*', limit: '1mb' }), razorpayWebhook);
+  app.use('/api/payments', gatewayReturnRoutes);
   app.use(express.json({ limit: '1mb' }));
   if (env.nodeEnv !== 'test') app.use(morgan('dev'));
 

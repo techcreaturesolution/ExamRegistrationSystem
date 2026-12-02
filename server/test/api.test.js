@@ -280,3 +280,132 @@ test('online fee payment: demo checkout and Razorpay signature/webhook', async (
     Object.assign(env.razorpay, { keyId: '', keySecret: '', webhookSecret: '' });
   }
 });
+
+test('PDF downloads, QR verification, PayU/CCAvenue returns, recheck, refunds, bank import and fee report', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const { Application } = await import('../src/models/Application.js');
+  const { Payment } = await import('../src/models/Payment.js');
+  const { ccEncrypt } = await import('../src/services/gateways.js');
+  const crypto = await import('node:crypto');
+  const sha512 = (s) => crypto.createHash('sha512').update(s).digest('hex');
+  const tok = await login(CANDIDATE_EMAIL, 'NewPass123');
+  const adm = await login(ADMIN_EMAIL);
+  const app = (await call(tok, 'GET', '/applications')).data.applications.find((a) => a.exam.advtNo === 'GSSSB/202627/101');
+  const reset = () => Application.updateOne({ _id: app._id }, { feeStatus: 'pending', $unset: { paymentRef: 1, paymentMode: 1, paidAt: 1 } });
+  await reset();
+
+  // PDFs
+  for (const kind of ['application', 'challan']) {
+    const r = await fetch(`${base}/applications/${app._id}/pdf/${kind}`, { headers: { Authorization: `Bearer ${tok}` } });
+    assert.equal(r.status, 200, kind);
+    assert.equal(r.headers.get('content-type'), 'application/pdf');
+    assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+  }
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/receipt`)).status, 400, 'receipt needs paid fee');
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/call-letter`)).status, 400);
+  assert.equal((await call(tok, 'GET', `/applications/${app._id}/pdf/bogus`)).status, 400);
+
+  // QR verification
+  const { verifyCode } = await import('../src/services/pdf.js');
+  const code = verifyCode(await Application.findById(app._id));
+  const v = await call(null, 'GET', `/public/verify/${code}`);
+  assert.equal(v.status, 200);
+  assert.equal(v.data.document.applicationNo, app.applicationNo);
+  assert.equal((await call(null, 'GET', `/public/verify/${app.applicationNo}-0000000000`)).status, 404, 'forged code');
+
+  // PayU hosted checkout + signed return
+  Object.assign(env.payu, { key: 'pk_test', salt: 'salt_x', test: true });
+  try {
+    const meta = await call(null, 'GET', '/public/meta');
+    assert.deepEqual(meta.data.features.gateways.map((g) => g.code), ['payu']);
+    assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'demo' })).status, 400, 'demo off when a real gateway is set');
+    const o = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'payu' });
+    assert.equal(o.status, 201, JSON.stringify(o.data));
+    const f = o.data.redirect.fields;
+    assert.equal(o.data.redirect.url, 'https://test.payu.in/_payment');
+    assert.equal(f.hash, sha512([f.key, f.txnid, f.amount, f.productinfo, f.firstname, f.email, f.udf1, '', '', '', '', '', '', '', '', '', '', 'salt_x'].join('|')));
+    const resp = { key: f.key, txnid: f.txnid, amount: f.amount, productinfo: f.productinfo, firstname: f.firstname, email: f.email, udf1: f.udf1, status: 'success', mihpayid: 'PAYU123' };
+    const rhash = (b) => sha512(['salt_x', b.status, '', '', '', '', '', '', '', '', '', b.udf1, b.email, b.firstname, b.productinfo, b.amount, b.txnid, b.key].join('|'));
+    const post = (b) => fetch(`${base}/payments/payu/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(b) });
+    const bad = await post({ ...resp, hash: 'x' });
+    assert.equal(bad.status, 303);
+    assert.match(bad.headers.get('location'), /payment=invalid/);
+    assert.equal((await Application.findById(app._id)).feeStatus, 'pending');
+    const good = await post({ ...resp, hash: rhash(resp) });
+    assert.match(good.headers.get('location'), new RegExp(`/applications/${app._id}\\?payment=success`));
+    const paid = await Application.findById(app._id);
+    assert.equal(paid.feeStatus, 'paid');
+    assert.equal(paid.paymentRef, 'PAYU123');
+  } finally {
+    Object.assign(env.payu, { key: '', salt: '' });
+  }
+
+  // Receipt now available
+  assert.equal((await fetch(`${base}/applications/${app._id}/pdf/receipt`, { headers: { Authorization: `Bearer ${tok}` } })).status, 200);
+
+  // Report sees it; a forgotten stale demo order is shown as open
+  let rep = await call(adm, 'GET', '/admin/reports/fees');
+  assert.equal(rep.status, 200);
+  assert.ok(rep.data.byMode.online.count >= 1);
+  assert.ok(rep.data.gateway.some((g) => g.provider === 'payu' && g.status === 'paid'));
+
+  // CCAvenue: encrypted response
+  await reset();
+  Object.assign(env.ccavenue, { merchantId: 'M1', accessCode: 'AC1', workingKey: 'WK_TEST_0123456789', test: true });
+  try {
+    const o = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'ccavenue' });
+    assert.equal(o.status, 201, JSON.stringify(o.data));
+    assert.ok(o.data.redirect.fields.encRequest);
+    const amount = Number(app.feeAmount).toFixed(2);
+    const enc = ccEncrypt(new URLSearchParams({ order_id: o.data.orderId, tracking_id: 'CC999', order_status: 'Success', amount }).toString());
+    const r = await fetch(`${base}/payments/ccavenue/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ encResp: enc }) });
+    assert.match(r.headers.get('location'), /payment=success/);
+    assert.equal((await Application.findById(app._id)).paymentRef, 'CC999');
+    const junk = await fetch(`${base}/payments/ccavenue/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'encResp=abcd' });
+    assert.match(junk.headers.get('location'), /payment=invalid/);
+  } finally {
+    Object.assign(env.ccavenue, { merchantId: '', accessCode: '', workingKey: '' });
+  }
+
+  // Reconciliation flags the earlier PayU capture that no longer matches the application -> admin refund (demo-free gateway needs keys)
+  rep = await call(adm, 'GET', '/admin/reports/fees');
+  const stray = rep.data.reconciliation.unmatchedPayments.find((p) => p.paymentId === 'PAYU123');
+  assert.ok(stray, 'stray PayU payment is listed');
+  assert.equal((await call(adm, 'POST', `/admin/payments/${stray._id}/refund`, { reason: 'Duplicate payment' })).status, 503, 'PayU keys missing');
+
+  // Demo refund of the current payment: fee becomes due again
+  await reset();
+  const d = await call(tok, 'POST', `/applications/${app._id}/payment/order`, { provider: 'demo' });
+  await call(tok, 'POST', `/applications/${app._id}/payment/verify`, { orderId: d.data.orderId });
+  const demoPay = await Payment.findOne({ orderId: d.data.orderId });
+  assert.equal((await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, {})).status, 400, 'reason needed');
+  const rf = await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, { reason: 'Candidate request' });
+  assert.equal(rf.status, 200, JSON.stringify(rf.data));
+  assert.equal(rf.data.payment.status, 'refunded');
+  assert.equal((await Application.findById(app._id)).feeStatus, 'pending');
+  assert.equal((await call(adm, 'POST', `/admin/payments/${demoPay._id}/refund`, { reason: 'again' })).status, 400);
+  assert.equal((await call(tok, 'POST', `/applications/${app._id}/payment/${demoPay.orderId}/recheck`)).status, 200);
+
+  // Bank challan import: dry run then apply
+  const cur = await Application.findById(app._id);
+  const csv = `Challan No,Amount,Bank Ref,Paid Date\r\n${cur.challanNo},${cur.feeAmount},SBI0001,05/12/2026\r\nCHNOPE,100,X,05/12/2026\r\n${cur.challanNo},${cur.feeAmount},SBI0002,05/12/2026\r\n`;
+  const dry = await call(adm, 'POST', '/admin/fees/import', { csv, dryRun: true });
+  assert.equal(dry.status, 200, JSON.stringify(dry.data));
+  assert.deepEqual(dry.data.summary, { paid: 1, not_found: 1, duplicate_in_file: 1 });
+  assert.equal((await Application.findById(app._id)).feeStatus, 'pending');
+  const run = await call(adm, 'POST', '/admin/fees/import', { csv });
+  assert.equal(run.data.summary.paid, 1);
+  const imported = await Application.findById(app._id);
+  assert.equal(imported.paymentMode, 'challan');
+  assert.equal(imported.paymentRef, 'SBI0001');
+  assert.equal((await call(adm, 'POST', '/admin/fees/import', { csv: 'foo,bar\r\n1,2' })).status, 400);
+  assert.equal((await call(adm, 'POST', '/admin/fees/import', { csv })).data.summary.already_paid, 1);
+  const csvOut = await call(adm, 'GET', '/admin/reports/fees.csv');
+  assert.match(csvOut.data, /SBI0001/);
+
+  // Admin PDFs
+  const ap = await fetch(`${base}/admin/applications/${app._id}/pdf/application`, { headers: { Authorization: `Bearer ${adm}` } });
+  assert.equal(ap.status, 200);
+  assert.equal((await call(tok, 'GET', `/admin/applications/${app._id}/pdf/application`)).status, 403);
+});

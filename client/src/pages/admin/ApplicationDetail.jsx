@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Badge, Field, Row, Spinner } from '../../components/ui.jsx';
-import { api, errorMessage, openFile } from '../../lib/api.js';
+import { api, downloadFile, errorMessage, openFile } from '../../lib/api.js';
 import { EDU_LABELS, fmtDateTime, inr } from '../../lib/format.js';
 import { ApplicationSheet } from '../candidate/Print.jsx';
 
@@ -12,6 +12,7 @@ export default function ApplicationDetail() {
   const [msg, setMsg] = useState('');
   const [remarks, setRemarks] = useState('');
   const [payRef, setPayRef] = useState('');
+  const [payments, setPayments] = useState([]);
   const [center, setCenter] = useState({ examCenter: '', examCenterAddress: '', reportingTime: '' });
   const load = useCallback(
     () =>
@@ -22,6 +23,7 @@ export default function ApplicationDetail() {
           setA(x);
           setRemarks(x.remarks || '');
           setCenter({ examCenter: x.examCenter || '', examCenterAddress: x.examCenterAddress || '', reportingTime: x.reportingTime || '' });
+          return api.get(`/admin/applications/${id}/payments`).then((p) => setPayments(p.data.payments));
         })
         .catch((e) => setError(errorMessage(e))),
     [id],
@@ -145,21 +147,65 @@ export default function ApplicationDetail() {
             <button className="btn-primary btn-sm">Save centre</button>
           </form>
         )}
+        {payments.length > 0 && (
+          <div className="card space-y-2">
+            <div className="h2">Online payments</div>
+            {payments.map((p) => (
+              <div key={p._id} className="space-y-1 border-b border-slate-100 pb-2 text-sm last:border-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {p.provider} · {inr(p.amount)}
+                  </span>
+                  <Badge status={p.status} label={p.status} />
+                </div>
+                <div className="font-mono text-xs text-slate-500">
+                  {p.orderId}
+                  {p.paymentId ? ` / ${p.paymentId}` : ''}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {fmtDateTime(p.paidAt || p.createdAt)}
+                  {p.refundedAt ? ` · refunded ${fmtDateTime(p.refundedAt)}: ${p.refundReason || ''}` : ''}
+                  {p.error ? ` · ${p.error}` : ''}
+                </div>
+                <div className="flex gap-2">
+                  {['created', 'failed'].includes(p.status) && p.provider !== 'demo' && (
+                    <button className="btn-secondary btn-sm" onClick={() => act(() => api.post(`/admin/payments/${p._id}/recheck`), 'Status re-checked with the gateway')}>
+                      Re-check
+                    </button>
+                  )}
+                  {p.status === 'paid' && (
+                    <button
+                      className="btn-danger btn-sm"
+                      onClick={() => {
+                        const reason = window.prompt(`Refund ${inr(p.amount)} through ${p.provider}? Enter the reason:`);
+                        if (reason) act(() => api.post(`/admin/payments/${p._id}/refund`, { reason }), 'Refund issued');
+                      }}
+                    >
+                      Refund
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {a.snapshot && (
           <div className="card flex flex-wrap gap-2">
             <Link className="btn-secondary btn-sm" to={`/print/application/${a._id}`}>
               Print application
             </Link>
-            {a.feeStatus !== 'not_required' && (
-              <Link className="btn-secondary btn-sm" to={`/print/challan/${a._id}`}>
-                Challan
-              </Link>
-            )}
-            {a.rollNo && (
-              <Link className="btn-secondary btn-sm" to={`/print/call-letter/${a._id}`}>
-                Call letter
-              </Link>
-            )}
+            {[
+              ['application', 'Application PDF', true],
+              ['challan', 'Challan PDF', a.feeStatus !== 'not_required'],
+              ['receipt', 'Receipt PDF', a.feeStatus === 'paid'],
+              ['call-letter', 'Call letter PDF', a.status === 'verified' && a.rollNo],
+            ]
+              .filter((x) => x[2])
+              .map(([k, label]) => (
+                <button key={k} className="btn-secondary btn-sm" onClick={() => downloadFile(`/admin/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`).catch((e) => setError(errorMessage(e)))}>
+                  ⬇ {label}
+                </button>
+              ))}
           </div>
         )}
       </div>
