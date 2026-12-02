@@ -219,10 +219,10 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
       dob: p.dob,
       shift: (iShift >= 0 && row[iShift]?.trim()) || '1',
       absent,
-      responses: responses || undefined,
+      ...(responses ? { responses } : {}),
       raw: absent ? undefined : raw,
     };
-    ops.push({ updateOne: { filter: { application: app._id }, update: { $set: set, $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1, ...(responses ? {} : { correct: 1, wrong: 1, blank: 1 }) } }, upsert: true } });
+    ops.push({ updateOne: { filter: { application: app._id }, update: { $set: set, $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1, ...(responses ? {} : { responses: 1, correct: 1, wrong: 1, blank: 1 }) } }, upsert: true } });
   }
   if (!body.dryRun && ops.length) {
     await Result.bulkWrite(ops);
