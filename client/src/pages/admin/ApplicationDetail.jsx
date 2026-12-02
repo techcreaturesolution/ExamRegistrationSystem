@@ -83,7 +83,7 @@ export default function ApplicationDetail() {
                   </button>
                 </div>
               )}
-              {a.feeStatus === 'paid' && a.status !== 'verified' && (
+              {a.feeStatus === 'paid' && a.paymentMode !== 'online' && a.status !== 'verified' && (
                 <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/applications/${id}/fee`, { paid: false }), 'Fee reverted to pending')}>
                   Revert fee to pending
                 </button>

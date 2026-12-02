@@ -206,6 +206,7 @@ r.patch('/applications/:id/fee', async (req, res) => {
   if (app.status === 'draft' || app.feeStatus === 'not_required') throw new HttpError(400, 'No fee is due on this application');
   if (body.paid && !body.paymentRef) throw new HttpError(400, 'Enter the bank / challan reference');
   if (!body.paid && app.status === 'verified') throw new HttpError(400, 'Un-verify the application before reverting the fee');
+  if (app.feeStatus === 'paid' && app.paymentMode === 'online') throw new HttpError(400, 'Fee was paid online; refund it from the payment gateway dashboard instead');
   app.feeStatus = body.paid ? 'paid' : 'pending';
   app.paymentRef = body.paid ? body.paymentRef : undefined;
   app.paymentMode = body.paid ? 'challan' : undefined;
