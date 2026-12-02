@@ -29,8 +29,26 @@ export function assertPayable(app: AppWithExam) {
   if (app.status === 'draft') throw new HttpError(400, 'Confirm the application before paying the fee');
   if (app.status === 'rejected') throw new HttpError(400, 'Application is rejected');
   if (app.feeStatus !== 'pending') throw new HttpError(400, app.feeStatus === 'paid' ? 'Fee is already paid' : 'No fee is due on this application');
-  const last = app.exam?.feeLastDate || app.exam?.applyEnd;
-  if (last && new Date() > new Date(new Date(last).setUTCHours(23, 59, 59, 999))) throw new HttpError(400, 'Last date for fee payment is over');
+  if (app.status === 'withdrawn') throw new HttpError(400, 'Application is withdrawn');
+  const late = lateWindow(app.exam);
+  if (late === 'closed') throw new HttpError(400, 'Last date for fee payment is over');
+}
+
+const eod = (d: Date) => new Date(new Date(d).setUTCHours(23, 59, 59, 999));
+/** 'normal' before the fee last date, 'late' while the late fee applies, 'closed' after. */
+export function lateWindow(exam: Partial<ExamDoc> | undefined, now = new Date()): 'normal' | 'late' | 'closed' {
+  const last = exam?.feeLastDate || exam?.applyEnd;
+  if (!last || now <= eod(last)) return 'normal';
+  if (exam?.lateFee && exam.lateFeeLastDate && now <= eod(exam.lateFeeLastDate)) return 'late';
+  return 'closed';
+}
+
+/** Adds the late fee once, when a pending fee is paid or a challan printed in the late window. */
+export async function applyLateFee(app: AppWithExam): Promise<void> {
+  if (app.feeStatus !== 'pending' || app.lateFee || lateWindow(app.exam) !== 'late') return;
+  const lateFee = Number(app.exam.lateFee || 0);
+  await Application.updateOne({ _id: app._id, lateFee: { $in: [0, null] } }, { $inc: { feeAmount: lateFee }, $set: { lateFee } });
+  app.set({ feeAmount: app.feeAmount + lateFee, lateFee });
 }
 
 export async function createOrder(app: ApplicationDoc | AppWithExam, requested?: string): Promise<PaymentDoc> {

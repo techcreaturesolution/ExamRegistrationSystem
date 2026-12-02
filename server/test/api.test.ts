@@ -425,3 +425,116 @@ test('PDF downloads, QR verification, PayU/CCAvenue returns, recheck, refunds, b
   assert.equal(ap.status, 200);
   assert.equal((await call(tok, 'GET', `/admin/applications/${app._id}/pdf/application`)).status, 403);
 });
+
+test('forms: posts, extra questions, medium, correction, late fee, consent, withdrawal, recovery, CAPTCHA, Aadhaar', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const { issueCaptcha } = await import('../src/services/captcha.js');
+  const { Exam } = await import('../src/models/Exam.js');
+  const adm = await login(ADMIN_EMAIL);
+  const PW = 'NewPass123'; // set by the password reset test
+  const tok = await login(CANDIDATE_EMAIL, PW);
+  const day = 86400000;
+
+  // CAPTCHA (off by default in tests)
+  env.captcha.enabled = true;
+  try {
+    assert.equal((await call(null, 'POST', '/auth/login', { login: CANDIDATE_EMAIL, password: PW })).status, 400);
+    const pub = await call(null, 'GET', '/public/captcha');
+    assert.match(pub.data.image, /^data:image\/svg\+xml;base64,/);
+    assert.equal(pub.data.text, undefined, 'answer never sent');
+    const c = await issueCaptcha();
+    assert.equal((await call(null, 'POST', '/auth/login', { login: CANDIDATE_EMAIL, password: PW, captchaId: c.id, captcha: 'WRONG1' })).status, 400);
+    assert.equal((await call(null, 'POST', '/auth/login', { login: CANDIDATE_EMAIL, password: PW, captchaId: c.id, captcha: c.text })).status, 400, 'single use');
+    const c2 = await issueCaptcha();
+    assert.equal((await call(null, 'POST', '/auth/login', { login: CANDIDATE_EMAIL, password: PW, captchaId: c2.id, captcha: c2.text.toLowerCase() })).status, 200);
+  } finally {
+    env.captcha.enabled = false;
+  }
+
+  // Aadhaar: Verhoeff check, stored as last 4 digits only
+  const personal = (await call(tok, 'GET', '/profile')).data.profile.personal;
+  assert.equal((await call(tok, 'PUT', '/profile/personal', { ...personal, aadhaar: '234123412345' })).status, 400);
+  assert.equal((await call(tok, 'PUT', '/profile/personal', { ...personal, casteCertificateNo: 'BAD#NO' })).status, 400);
+  const saved = await call(tok, 'PUT', '/profile/personal', { ...personal, aadhaar: '234123412346', isGovtEmployee: true, govtDepartment: 'Revenue' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.profile.personal.aadhaarLast4, '2346');
+  assert.ok(!JSON.stringify(saved.data).includes('234123412346'));
+
+  const exam = (
+    await call(adm, 'POST', '/admin/exams', {
+      advtNo: 'FORM/1', title: 'Multi-post', department: 'D', postName: 'Assistant', applyStart: new Date(Date.now() - day), applyEnd: new Date(Date.now() + 10 * day),
+      fee: { GEN: 500, SEBC: 300 }, ageMin: 18, ageMax: 40, minQualification: 'SSC', examCenters: ['Ahmedabad'], examDate: new Date(Date.now() + 40 * day),
+      posts: [{ code: 'A1', name: 'Assistant Grade 1', vacancies: 10 }, { code: 'A2', name: 'Assistant Grade 2' }],
+      questions: [{ key: 'ncc', label: 'Do you hold an NCC C certificate?', type: 'yesno', required: true }, { key: 'district', label: 'Home district', type: 'select', options: ['Surat', 'Rajkot'] }],
+      mediums: ['Gujarati', 'English'], lateFee: 100, lateFeeLastDate: new Date(Date.now() + 20 * day), consentRequired: true, consentEnd: new Date(Date.now() + 30 * day),
+    })
+  ).data.exam;
+  assert.ok(exam?._id);
+  assert.equal((await call(adm, 'POST', '/admin/exams', { advtNo: 'FORM/2', title: 'T', department: 'D', postName: 'P', applyStart: '2020-01-01', applyEnd: '2099-01-01', posts: [{ code: 'X', name: 'a' }, { code: 'X', name: 'b' }] })).status, 400, 'duplicate post codes');
+  await call(adm, 'PATCH', `/admin/exams/${exam._id}/status`, { status: 'published' });
+
+  assert.equal((await call(tok, 'POST', '/applications', { examId: exam._id, postCode: 'ZZ' })).status, 400);
+  assert.equal((await call(tok, 'POST', '/applications', { examId: exam._id, answers: { district: 'Delhi' } })).status, 400);
+  const created = await call(tok, 'POST', '/applications', { examId: exam._id, preferredCenter: 'Ahmedabad', postCode: 'A2' });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.application._id;
+  const notReady = await call(tok, 'POST', `/applications/${id}/confirm`);
+  assert.equal(notReady.status, 400);
+  assert.deepEqual(notReady.data.details, ['Select the exam medium', 'Answer: Do you hold an NCC C certificate?']);
+  assert.equal((await call(tok, 'PATCH', `/applications/${id}`, { medium: 'Gujarati', answers: { ncc: true, district: 'Surat' } })).status, 200);
+  const conf = await call(tok, 'POST', `/applications/${id}/confirm`);
+  assert.equal(conf.status, 200, JSON.stringify(conf.data));
+  assert.equal(conf.data.application.postName, 'Assistant Grade 2');
+  assert.equal(conf.data.application.feeAmount, 300);
+
+  // Correction window: confirmed application updated, confirmation number kept
+  const corr = await call(tok, 'POST', `/applications/${id}/correct`, { postCode: 'A1', answers: { ncc: false } });
+  assert.equal(corr.status, 200, JSON.stringify(corr.data));
+  assert.equal(corr.data.application.postCode, 'A1');
+  assert.equal(corr.data.application.corrections, 1);
+  assert.equal(corr.data.application.confirmationNo, conf.data.application.confirmationNo);
+
+  // Consent needs the fee paid first
+  assert.equal((await call(tok, 'POST', `/applications/${id}/consent`, { given: true })).status, 400);
+
+  // Late fee once the normal fee date is over
+  await Exam.updateOne({ _id: exam._id }, { feeLastDate: new Date(Date.now() - day) });
+  const order = await call(tok, 'POST', `/applications/${id}/payment/order`, { provider: 'demo' });
+  assert.equal(order.status, 201, JSON.stringify(order.data));
+  assert.equal(order.data.amount, 40000);
+  await call(tok, 'POST', `/applications/${id}/payment/order`, { provider: 'demo' });
+  const after = (await call(tok, 'GET', `/applications/${id}`)).data.application;
+  assert.equal(after.feeAmount, 400, 'late fee added once');
+  assert.equal(after.lateFee, 100);
+  await Exam.updateOne({ _id: exam._id }, { lateFeeLastDate: new Date(Date.now() - day) });
+  assert.equal((await call(tok, 'POST', `/applications/${id}/payment/order`, { provider: 'demo' })).status, 400, 'late window closed');
+  await Exam.updateOne({ _id: exam._id }, { lateFeeLastDate: new Date(Date.now() + 20 * day) });
+
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/fee`, { paid: true, paymentRef: 'BANK1' })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'verified' })).status, 200);
+  const noConsent = await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, {});
+  assert.equal(noConsent.data.assigned, 0, JSON.stringify(noConsent.data));
+  const consent = await call(tok, 'POST', `/applications/${id}/consent`, { given: true, medium: 'English' });
+  assert.equal(consent.status, 200, JSON.stringify(consent.data));
+  assert.equal(consent.data.application.medium, 'English');
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, {})).data.assigned, 1);
+
+  // Recovery of lost numbers
+  const me = (await call(tok, 'GET', '/auth/me')).data.user;
+  assert.equal((await call(null, 'POST', '/public/recover', { type: 'registration', contact: CANDIDATE_EMAIL, dob: '1990-01-01' })).status, 404);
+  const rec = await call(null, 'POST', '/public/recover', { type: 'registration', contact: '9876543210', dob: '1998-06-15' });
+  assert.equal(rec.data.demoValue, me.registrationNo);
+  assert.match(rec.data.sentTo.join(), /\*{7}210/);
+  assert.match((await call(null, 'POST', '/public/recover', { type: 'confirmation', contact: CANDIDATE_EMAIL, dob: '1998-06-15', advtNo: 'form/1' })).data.demoValue, new RegExp(conf.data.application.confirmationNo));
+  assert.equal((await call(null, 'POST', '/public/recover', { type: 'roll', contact: CANDIDATE_EMAIL, dob: '1998-06-15', advtNo: 'FORM/1' })).status, 400, 'call letters not released');
+
+  // Withdrawal
+  assert.equal((await call(tok, 'POST', `/applications/${id}/withdraw`, { reason: 'x' })).status, 400);
+  const wd = await call(tok, 'POST', `/applications/${id}/withdraw`, { reason: 'Got another job' });
+  assert.equal(wd.status, 200, JSON.stringify(wd.data));
+  assert.equal(wd.data.application.status, 'withdrawn');
+  assert.equal(wd.data.application.rollNo, undefined);
+  assert.equal((await call(tok, 'GET', `/applications/${id}/pdf/call-letter`)).status, 400);
+  assert.equal((await call(tok, 'POST', `/applications/${id}/correct`, {})).status, 400);
+});

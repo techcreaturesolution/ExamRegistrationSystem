@@ -28,6 +28,8 @@ export function ageRelaxationFor(exam: Loose, personal: Loose): number {
   if (personal.gender === 'female') years += Number(r.female || 0);
   if (personal.isPwD) years += Number(r.pwd || 0);
   if (personal.isExServiceman) years += Number(r.exServiceman || 0);
+  if (personal.gender === 'female' && personal.isWidow) years += Number(r.widow || 0);
+  if (personal.isGovtEmployee) years += Number(r.govtEmployee || 0);
   return years;
 }
 
@@ -65,5 +67,11 @@ export function checkEligibility(exam: Loose, profile: Loose): Eligibility {
     if (best === null || best < exam.minPercentage) reasons.push(`Minimum ${exam.minPercentage}% required in ${exam.minQualification} or higher`);
   }
   if (exam.domicileRequired && !p.isDomicile) reasons.push('Domicile of the state is required');
+  if (exam.certificateValidFrom) {
+    const from = new Date(exam.certificateValidFrom);
+    const label = from.toISOString().slice(0, 10);
+    if (['SC', 'ST', 'SEBC', 'EWS'].includes(p.category) && p.casteCertificateDate && new Date(p.casteCertificateDate) < from) reasons.push(`${p.category} certificate must be issued on or after ${label}`);
+    if (p.category === 'SEBC' && (!p.nclCertificateDate || new Date(p.nclCertificateDate) < from)) reasons.push(`SEBC candidates need a non-creamy-layer certificate issued on or after ${label}`);
+  }
   return { eligible: reasons.length === 0, reasons, age, relaxation, maxAgeAllowed, fee: feeFor(exam, p) };
 }

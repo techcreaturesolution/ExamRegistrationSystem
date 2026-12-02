@@ -135,11 +135,15 @@ function applicationBody(doc: Doc, app: Loose, img: Img) {
       ['Application No.', app.applicationNo],
       ['Confirmation No.', app.confirmationNo || 'Not confirmed'],
       ['OTR No.', s.user?.registrationNo],
-      ['Post', app.exam.postName],
+      ['Post', app.postName || app.exam.postName],
+      ...(app.medium ? [['Exam medium', app.medium] as [string, string]] : []),
       ['Category', CATEGORY_LABELS[app.category] || app.category],
       ['Preferred centre', app.preferredCenter],
       ['Fee', app.feeStatus === 'not_required' ? 'Exempted' : `${inr(app.feeAmount)} - ${app.feeStatus === 'paid' ? `Paid (${app.paymentRef})` : 'Pending'}`],
+      ...(app.lateFee ? [['Late fee (included)', inr(app.lateFee)] as [string, string]] : []),
       ['Status', app.status.toUpperCase()],
+      ...(app.corrections ? [['Corrected', `${app.corrections} time(s), last on ${fmtDate(app.correctedAt)}`] as [string, string]] : []),
+      ...((app.exam.questions || []) as Loose[]).filter((q) => app.answers?.[q.key] !== undefined).map((q) => [q.label, typeof app.answers[q.key] === 'boolean' ? (app.answers[q.key] ? 'Yes' : 'No') : String(app.answers[q.key])] as [string, string]),
     ],
     { width: W - 120 },
   );
@@ -339,6 +343,7 @@ export async function renderPdf(kind: PdfKind, apps: Loose | Loose[], extra: { p
 export function pdfAvailable(kind: string, app: Loose): string | null {
   if (!isPdfKind(kind)) return 'Unknown document';
   if (app.status === 'draft' || !app.snapshot) return 'Confirm the application first';
+  if (app.status === 'withdrawn' && kind !== 'application' && kind !== 'receipt') return 'Application is withdrawn';
   if (kind === 'challan' && (app.feeStatus === 'not_required' || !app.challanNo)) return 'No fee is payable on this application';
   if (kind === 'receipt' && app.feeStatus !== 'paid') return 'Fee is not paid yet';
   if (kind === 'call-letter' && (app.status !== 'verified' || !app.rollNo || !app.exam?.callLetterReleased)) return 'Call letter is not available yet';

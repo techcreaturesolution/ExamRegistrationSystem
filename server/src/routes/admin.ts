@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
-import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES } from '../models/constants.js';
+import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES, QUESTION_TYPES } from '../models/constants.js';
 import { Exam, type ExamDoc } from '../models/Exam.js';
 import { Profile } from '../models/Profile.js';
 import { User, type UserDoc } from '../models/User.js';
@@ -35,13 +35,29 @@ const examSchema = z
     ageMin: z.coerce.number().int().min(0).max(100).default(18),
     ageMax: z.coerce.number().int().min(0).max(100).default(35),
     ageAsOn: optDate,
-    ageRelaxation: z.object({ ...(Object.fromEntries(CATEGORIES.map((c) => [c, money])) as Record<(typeof CATEGORIES)[number], typeof money>), female: money, pwd: money, exServiceman: money }).prefault({}),
+    ageRelaxation: z.object({ ...(Object.fromEntries(CATEGORIES.map((c) => [c, money])) as Record<(typeof CATEGORIES)[number], typeof money>), female: money, pwd: money, exServiceman: money, widow: money, govtEmployee: money }).prefault({}),
     minQualification: z.enum(EDU_LEVELS).default('SSC'),
     minPercentage: z.coerce.number().min(0).max(100).default(0),
     domicileRequired: z.boolean().default(false),
     examCenters: z.array(z.string().trim().min(1).max(80)).max(100).default([]),
     notificationUrl: z.union([z.literal(''), z.string().url()]).optional().default(''),
+    posts: z.array(z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(160), vacancies: z.coerce.number().int().min(0).default(0) })).max(50).default([]),
+    questions: z
+      .array(z.object({ key: z.string().trim().regex(/^[a-z][a-z0-9_]{0,39}$/, 'Question key: lowercase letters, digits, _'), label: z.string().trim().min(1).max(300), type: z.enum(QUESTION_TYPES).default('text'), options: z.array(z.string().trim().min(1).max(100)).max(30).default([]), required: z.boolean().default(false) }))
+      .max(30)
+      .default([]),
+    mediums: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
+    correctionEnd: optDate,
+    lateFee: money,
+    lateFeeLastDate: optDate,
+    certificateValidFrom: optDate,
+    consentRequired: z.boolean().default(false),
+    consentEnd: optDate,
   })
+  .refine((e) => new Set(e.posts.map((p) => p.code)).size === e.posts.length, { path: ['posts'], message: 'Post codes must be unique' })
+  .refine((e) => new Set(e.questions.map((q) => q.key)).size === e.questions.length, { path: ['questions'], message: 'Question keys must be unique' })
+  .refine((e) => e.questions.every((q) => q.type !== 'select' || q.options.length >= 2), { path: ['questions'], message: 'A list question needs at least 2 options' })
+  .refine((e) => !e.lateFeeLastDate || !e.lateFee || e.lateFeeLastDate >= (e.feeLastDate || e.applyEnd), { path: ['lateFeeLastDate'], message: 'Late-fee last date must be on or after the fee last date' })
   .refine((e) => e.applyEnd > e.applyStart, { path: ['applyEnd'], message: 'Last date must be after start date' })
   .refine((e) => e.ageMax >= e.ageMin, { path: ['ageMax'], message: 'Maximum age must be ≥ minimum age' });
 
@@ -119,7 +135,7 @@ r.post('/exams/:id/roll-numbers', async (req, res) => {
   if (!exam) throw new HttpError(404, 'Exam not found');
   const assigned = await Application.find({ exam: exam._id, rollNo: { $type: 'string' } }).select('rollNo').lean();
   const used = new Set(assigned.map((a) => a.rollNo));
-  const pending = await Application.find({ exam: exam._id, status: 'verified', rollNo: { $exists: false } }).sort({ confirmedAt: 1 });
+  const pending = await Application.find({ exam: exam._id, status: 'verified', rollNo: { $exists: false }, ...(exam.consentRequired ? { 'consent.given': true } : {}) }).sort({ confirmedAt: 1 });
   let n = body.startFrom;
   for (const app of pending) {
     while (used.has(`${body.prefix}${n}`)) n += 1;
