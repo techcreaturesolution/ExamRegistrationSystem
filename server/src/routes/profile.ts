@@ -72,7 +72,14 @@ r.put('/personal', async (req, res) => {
   if (!body.isGovtEmployee) body.govtDepartment = '';
   if (!body.isSportsperson) body.sportsLevel = '';
   const profile = await loadProfile(req.user._id);
-  const { aadhaar, ...personal } = body;
+  const { aadhaar: aadhaarField, ...personal } = body;
+  // A full Aadhaar typed as the ID proof is treated like the Aadhaar field: hashed, and only the last 4 digits kept.
+  const idDigits = (personal.idProofNumber || '').replace(/[\s-]/g, '');
+  const idIsAadhaar = /^\d{12}$/.test(idDigits) && (/aadhaar/i.test(personal.idProofType || '') || isValidAadhaar(idDigits));
+  if (idIsAadhaar && !isValidAadhaar(idDigits)) throw new HttpError(400, 'Invalid Aadhaar number in ID proof');
+  if (idIsAadhaar) personal.idProofNumber = `XXXX XXXX ${idDigits.slice(-4)}`;
+  if (aadhaarField && idIsAadhaar && aadhaarField !== idDigits) throw new HttpError(400, 'The Aadhaar number and the ID proof number differ');
+  const aadhaar = aadhaarField || (idIsAadhaar ? idDigits : '');
   if (aadhaar) {
     const h = aadhaarHash(aadhaar);
     if (await Profile.exists({ aadhaarHash: h, _id: { $ne: profile._id } })) throw new HttpError(409, 'This Aadhaar number is already registered with another OTR');
