@@ -42,7 +42,7 @@ export async function checkOtp({ purpose, channel, target, code }) {
   const label = channel === 'sms' ? 'Mobile' : channel === 'email' ? 'Email' : 'The';
   const latest = await Otp.findOne({ purpose, target, ...(channel ? { channel } : {}) }).sort({ updatedAt: -1 });
   if (!latest || latest.expiresAt < new Date()) throw new HttpError(400, `${label} OTP has expired or was not requested. Request a new OTP.`);
-  const o = await Otp.findOneAndUpdate({ _id: latest._id, attempts: { $lt: env.otp.maxAttempts } }, { $inc: { attempts: 1 } }, { returnDocument: 'after' });
+  const o = await Otp.findOneAndUpdate({ _id: latest._id, attempts: { $lt: env.otp.maxAttempts } }, { $inc: { attempts: 1 } }, { returnDocument: 'after', timestamps: false });
   if (!o) throw new HttpError(400, `Too many wrong attempts for ${channel ? `the ${label.toLowerCase()}` : 'this'} OTP. Request a new OTP.`);
   const ok = typeof code === 'string' && crypto.timingSafeEqual(Buffer.from(hash(o, code.trim())), Buffer.from(o.codeHash));
   if (!ok) throw new HttpError(400, `${label} OTP is incorrect`);
