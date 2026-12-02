@@ -186,6 +186,7 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
   const errors: string[] = [];
   const ops = [];
   const seen = new Set<string>();
+  const kept: typeof apps = [];
   for (const [n, row] of rows.entries()) {
     const roll = row[iRoll]?.trim().toUpperCase();
     const app = roll ? byRoll.get(roll) : undefined;
@@ -229,11 +230,12 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
       ...(responses ? { responses } : {}),
       raw: absent ? undefined : raw,
     };
+    kept.push(app);
     ops.push({ updateOne: { filter: { application: app._id }, update: { $set: set, $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1, ...(responses ? {} : { responses: 1, correct: 1, wrong: 1, blank: 1 }) } }, upsert: true } });
   }
   if (!body.dryRun && ops.length) {
     // A roll number reassigned to another application leaves the old holder's row behind; drop it.
-    await Result.deleteMany({ exam: exam._id, rollNo: { $in: [...seen] }, application: { $nin: apps.map((a) => a._id) } });
+    await Result.deleteMany({ exam: exam._id, rollNo: { $in: kept.map((a) => String(a.rollNo)) }, application: { $nin: kept.map((a) => a._id) } });
     await Result.bulkWrite(ops);
     // Any change (e.g. a candidate now absent) shifts everyone's ranks; compute again before publishing.
     await Result.updateMany({ exam: exam._id }, { $unset: { rank: 1, categoryRank: 1, qualified: 1, score: 1, normalised: 1 } });
