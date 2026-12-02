@@ -12,6 +12,8 @@ import AdminDashboard from './pages/admin/Dashboard';
 import AdminExamForm from './pages/admin/ExamForm';
 import AdminExams from './pages/admin/Exams';
 import AdminFees from './pages/admin/Fees';
+import AdminStaff from './pages/admin/Staff';
+import AdminAudit from './pages/admin/Audit';
 import ApplicationView from './pages/candidate/ApplicationView';
 import Applications from './pages/candidate/Applications';
 import Dashboard from './pages/candidate/Dashboard';
@@ -61,6 +63,8 @@ export default function App() {
         <Route path="/admin/applications" element={<Guard role="admin"><AdminApplications /></Guard>} />
         <Route path="/admin/applications/:id" element={<Guard role="admin"><AdminApplicationDetail /></Guard>} />
         <Route path="/admin/fees" element={<Guard role="admin"><AdminFees /></Guard>} />
+        <Route path="/admin/staff" element={<Guard role="admin"><AdminStaff /></Guard>} />
+        <Route path="/admin/audit" element={<Guard role="admin"><AdminAudit /></Guard>} />
         <Route path="/admin/candidates" element={<Guard role="admin"><AdminCandidates /></Guard>} />
         <Route path="/admin/candidates/:id" element={<Guard role="admin"><AdminCandidateDetail /></Guard>} />
         <Route path="*" element={<div className="card text-center">Page not found</div>} />

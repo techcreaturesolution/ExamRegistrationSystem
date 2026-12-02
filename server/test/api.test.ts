@@ -9,7 +9,7 @@ const uri = process.env.MONGO_URI_TEST || 'mongodb://127.0.0.1:27017/exam_regist
 process.env.MONGO_URI = uri;
 
 const { createApp } = await import('../src/app.js');
-const { seedDemo, DEMO_PASSWORD, ADMIN_EMAIL, CANDIDATE_EMAIL } = await import('../scripts/seed-demo.js');
+const { seedDemo, DEMO_PASSWORD, ADMIN_EMAIL, CANDIDATE_EMAIL, VERIFIER_EMAIL, ACCOUNTS_EMAIL } = await import('../scripts/seed-demo.js');
 const { demoImages, makePng } = await import('../scripts/png.js');
 
 let server: Server | undefined;
@@ -546,4 +546,75 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
   assert.equal((await call(tok, 'GET', `/applications/${id}/pdf/call-letter`)).status, 400);
   assert.equal((await call(tok, 'POST', `/applications/${id}/correct`, {})).status, 400);
   assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'confirmed' })).status, 400, 'withdrawal is final');
+});
+
+test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { env } = await import('../src/config/env.js');
+  const adm = await login(ADMIN_EMAIL);
+  const ver = await login(VERIFIER_EMAIL);
+  const acc = await login(ACCOUNTS_EMAIL);
+  assert.ok(ver && acc);
+  const me = await call(ver, 'GET', '/auth/me');
+  assert.equal(me.data.user.staffRole, 'verifier');
+  assert.deepEqual(me.data.user.permissions, ['verify']);
+
+  // Permissions
+  const exams = (await call(ver, 'GET', '/admin/exams')).data.exams;
+  assert.ok(exams.length, 'read access for all staff');
+  const examId = exams[0]._id;
+  assert.equal((await call(ver, 'PATCH', `/admin/exams/${examId}/status`, { status: 'closed' })).status, 403);
+  assert.equal((await call(acc, 'POST', `/admin/exams/${examId}/roll-numbers`, {})).status, 403);
+  assert.equal((await call(ver, 'GET', '/admin/reports/fees')).status, 403);
+  assert.equal((await call(acc, 'GET', '/admin/reports/fees')).status, 200);
+  assert.equal((await call(acc, 'GET', '/admin/audit')).status, 403);
+  assert.equal((await call(ver, 'GET', '/admin/staff')).status, 403);
+  const someApp = (await call(adm, 'GET', '/admin/applications?status=all')).data.applications[0];
+  if (someApp) {
+    assert.equal((await call(acc, 'PATCH', `/admin/applications/${someApp._id}/review`, { decision: 'confirmed' })).status, 403);
+    assert.equal((await call(ver, 'PATCH', `/admin/applications/${someApp._id}/fee`, { paid: true, paymentRef: 'X' })).status, 403);
+  }
+  const cand = await login(CANDIDATE_EMAIL, 'NewPass123');
+  assert.equal((await call(cand, 'GET', '/admin/exams')).status, 403);
+
+  // Staff management + audit trail
+  const created = await call(adm, 'POST', '/admin/staff', { name: 'Second Verifier', email: 'ver2@exam.test', staffRole: 'verifier', password: 'Staff@1234' });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const staffId = created.data.user.id;
+  assert.equal((await call(adm, 'POST', '/admin/staff', { name: 'Dup', email: 'ver2@exam.test', staffRole: 'verifier', password: 'Staff@1234' })).status, 409);
+  const self = (await call(adm, 'GET', '/auth/me')).data.user.id;
+  assert.equal((await call(adm, 'PATCH', `/admin/staff/${self}`, { staffRole: 'verifier' })).status, 400, 'cannot demote self');
+  assert.equal((await call(adm, 'PATCH', `/admin/staff/${staffId}`, { staffRole: 'accounts' })).data.user.staffRole, 'accounts');
+  assert.equal((await call(adm, 'PATCH', `/admin/exams/${examId}/status`, { status: 'closed' })).status, 200);
+  const logs = (await call(adm, 'GET', '/admin/audit')).data.logs;
+  const roleChange = logs.find((l: Json) => l.action === 'staff.update' && l.entityId === staffId);
+  assert.deepEqual(roleChange.changes.staffRole, { from: 'verifier', to: 'accounts' });
+  assert.match(roleChange.actorName, /admin@exam.test/);
+  assert.equal(roleChange.actorRole, 'super');
+  const examLog = (await call(adm, 'GET', `/admin/audit?entityId=${examId}`)).data.logs[0];
+  assert.equal(examLog.action, 'exam.status');
+  assert.equal(examLog.changes.status.to, 'closed');
+  assert.ok(!logs.some((l: Json) => JSON.stringify(l).includes('Staff@1234')), 'no passwords in audit');
+
+  // Login lockout after repeated wrong passwords (also for the right password while locked)
+  for (let i = 0; i < env.login.maxFailures; i += 1) assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'wrong-pass' })).status, 401);
+  assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 423);
+  await mongoose.connection.collection('users').updateOne({ email: 'ver2@exam.test' }, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
+  assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 200);
+
+  // OTP hourly cap per target
+  const saved = { resend: env.otp.resendSeconds, cap: env.otp.maxPerHour };
+  env.otp.resendSeconds = 0;
+  env.otp.maxPerHour = 2;
+  try {
+    const body = { email: 'cap@exam.test', mobile: '9811111111' };
+    assert.equal((await call(null, 'POST', '/auth/register/send-otp', body)).status, 200);
+    assert.equal((await call(null, 'POST', '/auth/register/send-otp', body)).status, 200);
+    const third = await call(null, 'POST', '/auth/register/send-otp', body);
+    assert.equal(third.status, 429);
+    assert.match(third.data.error || third.data.message, /Too many OTPs/);
+  } finally {
+    env.otp.resendSeconds = saved.resend;
+    env.otp.maxPerHour = saved.cap;
+  }
 });

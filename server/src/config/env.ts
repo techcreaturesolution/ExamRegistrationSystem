@@ -56,6 +56,12 @@ export const env = {
     ttlMinutes: num(process.env.OTP_TTL_MINUTES, 10),
     resendSeconds: num(process.env.OTP_RESEND_SECONDS, 30),
     maxAttempts: num(process.env.OTP_MAX_ATTEMPTS, 5),
+    // OTPs sent to one mobile / email per hour (per purpose).
+    maxPerHour: num(process.env.OTP_MAX_PER_HOUR, 5),
+  },
+  login: {
+    maxFailures: num(process.env.LOGIN_MAX_FAILURES, 5),
+    lockMinutes: num(process.env.LOGIN_LOCK_MINUTES, 15),
   },
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID || '',

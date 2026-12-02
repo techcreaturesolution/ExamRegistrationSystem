@@ -101,8 +101,20 @@ r.post('/login', authLimiter, async (req, res) => {
   const { login, password: pw } = z.object({ login: z.string().trim().min(1), password: z.string().min(1) }).parse(req.body);
   await assertCaptcha(req.body);
   const user = await findByLogin(login);
-  if (!user || !(await user.checkPassword(pw))) throw new HttpError(401, 'Invalid login or password');
+  if (user?.lockedUntil && user.lockedUntil > new Date()) {
+    const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+    throw new HttpError(423, `Too many wrong passwords. Try again in ${mins} minute${mins === 1 ? '' : 's'} or reset your password.`);
+  }
+  if (!user || !(await user.checkPassword(pw))) {
+    if (user) {
+      const u = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLogins: 1 } }, { returnDocument: 'after', timestamps: false });
+      if (u && u.failedLogins >= env.login.maxFailures) await User.updateOne({ _id: u._id }, { failedLogins: 0, lockedUntil: new Date(Date.now() + env.login.lockMinutes * 60000) }, { timestamps: false });
+    }
+    throw new HttpError(401, 'Invalid login or password');
+  }
   if (user.status !== 'active') throw new HttpError(403, 'Account is disabled');
+  user.failedLogins = 0;
+  user.lockedUntil = undefined;
   user.lastLoginAt = new Date();
   await user.save();
   res.json({ token: signToken(user), user: user.toSafe() });
@@ -140,6 +152,8 @@ r.post('/reset-password', authLimiter, async (req, res) => {
   await verifyOtp({ purpose: 'reset', target: String(user._id), code: body.otp });
   await user.setPassword(body.newPassword);
   user.passwordChangedAt = new Date();
+  user.failedLogins = 0;
+  user.lockedUntil = undefined;
   await user.save();
   res.json({ ok: true });
 });

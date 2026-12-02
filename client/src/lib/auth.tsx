@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { api, TOKEN_KEY } from './api';
-import type { AuthResponse, User } from './types';
+import type { AuthResponse, User, Permission } from './types';
 
 interface AuthValue {
   user: User | null;
@@ -48,4 +48,11 @@ export function useAuth(): AuthValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
+}
+
+/** Whether the signed-in staff member's role grants `perm`. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useCan(): (perm: Permission) => boolean {
+  const { user } = useAuth();
+  return (perm) => Boolean(user?.permissions?.includes(perm));
 }

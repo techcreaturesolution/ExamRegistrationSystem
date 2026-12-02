@@ -9,6 +9,8 @@ import { recheckPayment, refundPayment } from '../services/payments.js';
 import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { parseCsv, toCsv } from '../utils/csv.js';
 import { HttpError } from '../utils/httpError.js';
+import { requirePerm } from '../middleware/auth.js';
+import { audit } from '../services/audit.js';
 
 /* Admin: payments, refunds, bank challan import, fee reports, PDFs. Mounted inside /admin. */
 
@@ -27,17 +29,22 @@ r.get('/applications/:id/payments', async (req, res) => {
   res.json({ payments: await Payment.find({ application: req.params.id }).select('-__v').sort({ createdAt: -1 }) });
 });
 
-r.post('/payments/:id/recheck', async (req, res) => {
+r.post('/payments/:id/recheck', requirePerm('fees'), async (req, res) => {
   const payment = await Payment.findById(req.params.id);
   if (!payment) throw new HttpError(404, 'Payment not found');
-  res.json({ payment: await recheckPayment(payment) });
+  const before = payment.status;
+  const after = await recheckPayment(payment);
+  await audit(req, { action: 'payment.recheck', entity: 'payment', entityId: payment._id, summary: `${before} → ${after.status}` });
+  res.json({ payment: after });
 });
 
-r.post('/payments/:id/refund', async (req, res) => {
+r.post('/payments/:id/refund', requirePerm('fees'), async (req, res) => {
   const body = z.object({ reason: z.string().trim().min(3, 'Give a reason for the refund').max(300) }).parse(req.body);
   const payment = await Payment.findById(req.params.id);
   if (!payment) throw new HttpError(404, 'Payment not found');
-  res.json({ payment: await refundPayment(payment, { reason: body.reason, by: req.user._id }) });
+  const refunded = await refundPayment(payment, { reason: body.reason, by: req.user._id });
+  await audit(req, { action: 'payment.refund', entity: 'payment', entityId: payment._id, summary: `₹${payment.amount} refunded: ${body.reason}` });
+  res.json({ payment: refunded });
 });
 
 r.get('/applications/:id/pdf/:kind', async (req, res) => {
@@ -78,7 +85,7 @@ const parseDate = (v: string): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-r.post('/fees/import', async (req, res) => {
+r.post('/fees/import', requirePerm('fees'), async (req, res) => {
   const body = z.object({ csv: z.string().min(1).max(5_000_000), dryRun: z.boolean().optional().default(false) }).parse(req.body);
   const [head, ...rows] = parseCsv(body.csv);
   if (!head) throw new HttpError(400, 'File is empty');
@@ -115,6 +122,7 @@ r.post('/fees/import', async (req, res) => {
   }
   const summary: Record<string, number> = {};
   for (const x of results) summary[x.result!] = (summary[x.result!] || 0) + 1;
+  if (!body.dryRun) await audit(req, { action: 'fee.import', entity: 'fees', summary: `Bank file: ${results.length} rows, ${summary.paid || 0} marked paid`, changes: summary });
   res.json({ dryRun: body.dryRun, total: results.length, summary, results });
 });
 
@@ -127,7 +135,7 @@ function reportFilter(q: Record<string, unknown>) {
   return { f, paid: Object.keys(paid).length ? paid : null };
 }
 
-r.get('/reports/fees', async (req, res) => {
+r.get('/reports/fees', requirePerm('fees'), async (req, res) => {
   const { f, paid } = reportFilter(req.query as Record<string, unknown>);
   const paidMatch = { ...f, feeStatus: 'paid', ...(paid ? { paidAt: paid } : {}) };
   // Collected amounts honour the paid-date range; outstanding is always the current position.
@@ -182,7 +190,7 @@ r.get('/reports/fees', async (req, res) => {
   });
 });
 
-r.get('/reports/fees.csv', async (req, res) => {
+r.get('/reports/fees.csv', requirePerm('fees'), async (req, res) => {
   const { f, paid } = reportFilter(req.query as Record<string, unknown>);
   const apps = await Application.find({ ...f, feeStatus: 'paid', ...(paid ? { paidAt: paid } : {}) }).populate<{ exam: ExamDoc }>('exam', 'advtNo').sort({ paidAt: 1 }).limit(100000).lean();
   const csv = toCsv(

@@ -28,9 +28,17 @@ export async function issueOtp({ purpose, channel, target, sendTo = target }: { 
   const existing = await Otp.findOne({ purpose, channel, target });
   const wait = existing ? env.otp.resendSeconds * 1000 - (Date.now() - (existing.get('updatedAt') as Date).getTime()) : 0;
   if (wait > 0) throw new HttpError(429, `Please wait ${Math.ceil(wait / 1000)} seconds before requesting a new OTP`);
+  const hour = 60 * 60 * 1000;
+  const inWindow = existing?.windowStart && Date.now() - existing.windowStart.getTime() < hour;
+  const sentCount = inWindow ? (existing!.sentCount || 0) + 1 : 1;
+  if (sentCount > env.otp.maxPerHour) {
+    const mins = Math.ceil((existing!.windowStart!.getTime() + hour - Date.now()) / 60000);
+    throw new HttpError(429, `Too many OTPs requested. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+  }
+  const windowStart = inWindow ? existing!.windowStart : new Date();
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   const doc = { purpose, channel, target };
-  await Otp.findOneAndUpdate(doc, { ...doc, codeHash: hash(doc, code), attempts: 0, expiresAt: new Date(Date.now() + env.otp.ttlMinutes * 60 * 1000) }, { upsert: true, returnDocument: 'after' });
+  await Otp.findOneAndUpdate(doc, { ...doc, codeHash: hash(doc, code), attempts: 0, sentCount, windowStart, expiresAt: new Date(Date.now() + env.otp.ttlMinutes * 60 * 1000) }, { upsert: true, returnDocument: 'after' });
   const text = `${code} is your OTP for ${PURPOSE_TEXT[purpose]} at ${env.orgName}. Valid for ${env.otp.ttlMinutes} minutes. Do not share it.`;
   if (channel === 'sms') await sendSms({ mobile: sendTo, text, otp: code });
   else await sendMail({ to: sendTo, subject: `OTP for ${PURPOSE_TEXT[purpose]}`, text });

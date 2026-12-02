@@ -7,6 +7,9 @@ import { Exam, type ExamDoc } from '../models/Exam.js';
 import { Profile } from '../models/Profile.js';
 import { User, type UserDoc } from '../models/User.js';
 import feeRoutes from './adminFees.js';
+import staffRoutes from './adminStaff.js';
+import { requirePerm } from '../middleware/auth.js';
+import { audit, diff } from '../services/audit.js';
 import { profileGaps } from '../services/profile.js';
 import { toCsv } from '../utils/csv.js';
 import { HttpError } from '../utils/httpError.js';
@@ -15,6 +18,7 @@ const r = Router();
 const optDate = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.date().optional());
 const money = z.coerce.number().min(0).default(0);
 r.use(feeRoutes);
+r.use(staffRoutes);
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const examSchema = z
@@ -92,44 +96,51 @@ r.get('/exams/:id', async (req, res) => {
   res.json({ exam });
 });
 
-r.post('/exams', async (req, res) => {
+r.post('/exams', requirePerm('exams'), async (req, res) => {
   const body = examSchema.parse(req.body);
   if (await Exam.exists({ advtNo: body.advtNo })) throw new HttpError(409, 'Advertisement number already exists');
-  res.status(201).json({ exam: await Exam.create(body) });
+  const exam = await Exam.create(body);
+  await audit(req, { action: 'exam.create', entity: 'exam', entityId: exam._id, summary: `${exam.advtNo} ${exam.title}` });
+  res.status(201).json({ exam });
 });
 
-r.put('/exams/:id', async (req, res) => {
+r.put('/exams/:id', requirePerm('exams'), async (req, res) => {
   const body = examSchema.parse(req.body);
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Exam not found');
   if (body.advtNo !== exam.advtNo && (await Application.exists({ exam: exam._id }))) throw new HttpError(400, 'Advertisement number cannot change after applications exist');
   if (body.advtNo !== exam.advtNo && (await Exam.exists({ advtNo: body.advtNo }))) throw new HttpError(409, 'Advertisement number already exists');
+  const before = exam.toObject();
   exam.set(body);
   await exam.save();
+  await audit(req, { action: 'exam.update', entity: 'exam', entityId: exam._id, summary: exam.advtNo, changes: diff(before, exam.toObject(), Object.keys(body)) });
   res.json({ exam });
 });
 
-r.patch('/exams/:id/status', async (req, res) => {
+r.patch('/exams/:id/status', requirePerm('exams'), async (req, res) => {
   const body = z.object({ status: z.enum(EXAM_STATUS).optional(), callLetterReleased: z.boolean().optional() }).parse(req.body);
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Exam not found');
   if (body.status === 'draft' && (await Application.exists({ exam: exam._id }))) throw new HttpError(400, 'Exam with applications cannot go back to draft');
   if (body.callLetterReleased && !(await Application.exists({ exam: exam._id, rollNo: { $type: 'string' } }))) throw new HttpError(400, 'Assign roll numbers before releasing call letters');
+  const before = exam.toObject();
   exam.set(body);
   await exam.save();
+  await audit(req, { action: 'exam.status', entity: 'exam', entityId: exam._id, summary: exam.advtNo, changes: diff(before, exam.toObject(), Object.keys(body)) });
   res.json({ exam });
 });
 
-r.delete('/exams/:id', async (req, res) => {
+r.delete('/exams/:id', requirePerm('exams'), async (req, res) => {
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Exam not found');
   if (await Application.exists({ exam: exam._id })) throw new HttpError(400, 'Exam has applications; close it instead');
   await exam.deleteOne();
+  await audit(req, { action: 'exam.delete', entity: 'exam', entityId: exam._id, summary: `${exam.advtNo} ${exam.title}` });
   res.json({ ok: true });
 });
 
 // Roll numbers go to verified applications without one, in confirmation order; centre = candidate's preferred centre.
-r.post('/exams/:id/roll-numbers', async (req, res) => {
+r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
   const body = z.object({ prefix: z.string().trim().max(10).default(''), startFrom: z.coerce.number().int().min(1).default(100001), reportingTime: z.string().trim().max(40).optional().default('') }).parse(req.body);
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Exam not found');
@@ -146,6 +157,7 @@ r.post('/exams/:id/roll-numbers', async (req, res) => {
     await app.save();
     n += 1;
   }
+  await audit(req, { action: 'exam.roll_numbers', entity: 'exam', entityId: exam._id, summary: `${pending.length} roll numbers assigned for ${exam.advtNo}`, changes: { prefix: body.prefix, startFrom: body.startFrom } });
   res.json({ assigned: pending.length });
 });
 
@@ -202,7 +214,7 @@ r.get('/applications/:id', async (req, res) => {
   res.json({ application: app });
 });
 
-r.patch('/applications/:id/review', async (req, res) => {
+r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
   if (!app) throw new HttpError(404, 'Application not found');
@@ -211,16 +223,18 @@ r.patch('/applications/:id/review', async (req, res) => {
   if (body.corrections !== undefined && body.corrections !== (app.corrections || 0)) throw new HttpError(409, 'The candidate corrected this application after you opened it. Reload and review it again.');
   if (body.decision === 'verified' && app.feeStatus === 'pending') throw new HttpError(400, 'Fee is not paid yet');
   if (body.decision === 'rejected' && !body.remarks) throw new HttpError(400, 'Give a reason for rejection');
+  const before = app.toObject();
   app.status = body.decision;
   app.remarks = body.remarks;
   app.verifiedAt = new Date();
   app.verifiedBy = req.user._id;
   if (body.decision !== 'verified') app.rollNo = undefined;
   await app.save();
+  await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
   res.json({ application: app });
 });
 
-r.patch('/applications/:id/fee', async (req, res) => {
+r.patch('/applications/:id/fee', requirePerm('fees'), async (req, res) => {
   const body = z.object({ paid: z.boolean(), paymentRef: z.string().trim().max(80).optional().default(''), paidAt: optDate }).parse(req.body);
   const app = await Application.findById(req.params.id);
   if (!app) throw new HttpError(404, 'Application not found');
@@ -228,20 +242,24 @@ r.patch('/applications/:id/fee', async (req, res) => {
   if (body.paid && !body.paymentRef) throw new HttpError(400, 'Enter the bank / challan reference');
   if (!body.paid && app.status === 'verified') throw new HttpError(400, 'Un-verify the application before reverting the fee');
   if (app.feeStatus === 'paid' && app.paymentMode === 'online') throw new HttpError(400, 'Fee was paid online; refund it from the payment gateway dashboard instead');
+  const before = app.toObject();
   app.feeStatus = body.paid ? 'paid' : 'pending';
   app.paymentRef = body.paid ? body.paymentRef : undefined;
   app.paymentMode = body.paid ? 'challan' : undefined;
   app.paidAt = body.paid ? body.paidAt || new Date() : undefined;
   await app.save();
+  await audit(req, { action: body.paid ? 'fee.mark_paid' : 'fee.revert', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['feeStatus', 'paymentRef', 'paymentMode', 'paidAt']) });
   res.json({ application: app });
 });
 
-r.patch('/applications/:id/center', async (req, res) => {
+r.patch('/applications/:id/center', requirePerm('exams'), async (req, res) => {
   const body = z.object({ examCenter: z.string().trim().max(120), examCenterAddress: z.string().trim().max(300).optional().default(''), reportingTime: z.string().trim().max(40).optional().default('') }).parse(req.body);
   const app = await Application.findById(req.params.id);
   if (!app) throw new HttpError(404, 'Application not found');
+  const before = app.toObject();
   app.set(body);
   await app.save();
+  await audit(req, { action: 'application.center', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), Object.keys(body)) });
   res.json({ application: app });
 });
 
@@ -267,10 +285,11 @@ r.get('/candidates/:id', async (req, res) => {
   res.json({ user: user.toSafe(), profile, gaps: profile ? profileGaps(profile) : [], applications });
 });
 
-r.patch('/candidates/:id/status', async (req, res) => {
+r.patch('/candidates/:id/status', requirePerm('candidates'), async (req, res) => {
   const { status } = z.object({ status: z.enum(['active', 'disabled']) }).parse(req.body);
   const user = await User.findOneAndUpdate({ _id: req.params.id, role: ROLES.CANDIDATE }, { status }, { returnDocument: 'after' });
   if (!user) throw new HttpError(404, 'Candidate not found');
+  await audit(req, { action: `candidate.${status === 'active' ? 'enable' : 'disable'}`, entity: 'user', entityId: user._id, summary: user.registrationNo || user.email });
   res.json({ user: user.toSafe() });
 });
 

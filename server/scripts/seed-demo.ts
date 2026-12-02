@@ -8,6 +8,7 @@ import { Counter } from '../src/models/Counter.js';
 import { Document } from '../src/models/Document.js';
 import { Exam } from '../src/models/Exam.js';
 import { Profile } from '../src/models/Profile.js';
+import { AuditLog } from '../src/models/AuditLog.js';
 import { User } from '../src/models/User.js';
 import { newRegistrationNo } from '../src/routes/auth.js';
 import { inspectUpload } from '../src/services/files.js';
@@ -16,6 +17,8 @@ import { demoImages } from './png.js';
 export const DEMO_PASSWORD = 'Demo@1234';
 export const ADMIN_EMAIL = 'admin@exam.test';
 export const CANDIDATE_EMAIL = 'candidate@exam.test';
+export const VERIFIER_EMAIL = 'verifier@exam.test';
+export const ACCOUNTS_EMAIL = 'accounts@exam.test';
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -24,12 +27,17 @@ async function saveDoc(owner: Types.ObjectId, kind: keyof typeof demoImages) {
   return Document.create({ owner, kind, originalName: `${kind}.${kind === 'marksheet' ? 'pdf' : 'png'}`, data: buffer, ...inspectUpload(kind, { buffer }) });
 }
 
-/** Wipes and recreates demo data: 1 admin, 1 candidate with a complete profile, 3 advertisements. */
+/** Wipes and recreates demo data: 3 staff (super, verifier, accounts), 1 candidate with a complete profile, 3 advertisements. */
 export async function seedDemo() {
-  await Promise.all([User.deleteMany({}), Profile.deleteMany({}), Document.deleteMany({}), Exam.deleteMany({}), Application.deleteMany({}), Counter.deleteMany({})]);
-  const admin = new User({ role: ROLES.ADMIN, name: 'Recruitment Admin', email: ADMIN_EMAIL, mobile: '9000000001' });
+  await Promise.all([User.deleteMany({}), Profile.deleteMany({}), Document.deleteMany({}), Exam.deleteMany({}), Application.deleteMany({}), Counter.deleteMany({}), AuditLog.deleteMany({})]);
+  const admin = new User({ role: ROLES.ADMIN, staffRole: 'super', name: 'Recruitment Admin', email: ADMIN_EMAIL, mobile: '9000000001' });
   await admin.setPassword(DEMO_PASSWORD);
   await admin.save();
+  for (const [staffRole, name, email] of [['verifier', 'Document Verifier', VERIFIER_EMAIL], ['accounts', 'Accounts Officer', ACCOUNTS_EMAIL]] as const) {
+    const u = new User({ role: ROLES.ADMIN, staffRole, name, email });
+    await u.setPassword(DEMO_PASSWORD);
+    await u.save();
+  }
 
   const dob = new Date('1998-06-15');
   const cand = new User({ role: ROLES.CANDIDATE, registrationNo: await newRegistrationNo(), name: 'Rahul Kumar Patel', email: CANDIDATE_EMAIL, mobile: '9876543210', dob });

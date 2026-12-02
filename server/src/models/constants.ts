@@ -1,6 +1,18 @@
 export const ROLES = { CANDIDATE: 'candidate', ADMIN: 'admin' } as const;
 export type Role = (typeof ROLES)[keyof typeof ROLES];
 
+/** Staff roles for admin accounts. Accounts without one (created before roles existed) are super admins. */
+export const STAFF_ROLES = ['super', 'verifier', 'accounts'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+export const STAFF_ROLE_LABELS: Record<StaffRole, string> = { super: 'Super admin', verifier: 'Verifier', accounts: 'Accounts' };
+export const PERMISSIONS = ['exams', 'verify', 'fees', 'candidates', 'staff', 'audit'] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
+  super: PERMISSIONS,
+  verifier: ['verify'],
+  accounts: ['fees'],
+};
+
 export const CATEGORIES = ['GEN', 'SC', 'ST', 'SEBC', 'EWS'] as const;
 export type Category = (typeof CATEGORIES)[number];
 export const CATEGORY_LABELS: Record<string, string> = { GEN: 'General', SC: 'Scheduled Caste', ST: 'Scheduled Tribe', SEBC: 'SEBC / OBC', EWS: 'Economically Weaker Section' };

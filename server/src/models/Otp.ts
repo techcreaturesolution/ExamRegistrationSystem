@@ -7,6 +7,9 @@ const otpSchema = new mongoose.Schema(
     target: { type: String, required: true },
     codeHash: { type: String, required: true },
     attempts: { type: Number, default: 0 },
+    // Hourly send cap per target: sends since windowStart.
+    sentCount: { type: Number, default: 0 },
+    windowStart: { type: Date },
     expiresAt: { type: Date, required: true },
   },
   { timestamps: true },
