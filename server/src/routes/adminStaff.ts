@@ -22,6 +22,7 @@ r.get('/staff', requirePerm('staff'), async (_req, res) => {
 r.post('/staff', requirePerm('staff'), async (req, res) => {
   const body = z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), mobile: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number').optional().or(z.literal('')), staffRole: z.enum(STAFF_ROLES), password }).parse(req.body);
   if (await User.exists({ email: body.email })) throw new HttpError(409, 'An account with this email already exists');
+  if (body.mobile && (await User.exists({ mobile: body.mobile }))) throw new HttpError(409, 'An account with this mobile number already exists');
   const user = new User({ role: ROLES.ADMIN, staffRole: body.staffRole, name: body.name, email: body.email, mobile: body.mobile || undefined });
   await user.setPassword(body.password);
   user.passwordChangedAt = new Date();
