@@ -256,6 +256,12 @@ r.post('/exams/:id/results/publish', perm, async (req, res) => {
   const exam = await examOr404(req);
   const { published } = z.object({ published: z.boolean() }).parse(req.body);
   if (published && !(await Result.exists({ exam: exam._id, rank: { $gt: 0 } }))) throw new HttpError(400, 'Upload scores and compute results first');
+  if (published) {
+    const [rolled, scored] = await Promise.all([Application.find({ exam: exam._id, rollNo: { $type: 'string' } }).distinct('_id'), Result.find({ exam: exam._id }).distinct('application')]);
+    const have = new Set(scored.map(String));
+    const missing = rolled.filter((id) => !have.has(String(id))).length;
+    if (missing) throw new HttpError(400, `${missing} candidate(s) with a roll number have no score row; upload them (absent=Y if they did not appear) first`);
+  }
   if (published && (await Result.exists({ exam: exam._id, absent: false, rank: { $exists: false } }))) throw new HttpError(400, 'Some scores were uploaded or settings changed after the last computation; compute results again first');
   exam.set({ resultPublished: published, resultPublishedAt: published ? new Date() : undefined });
   await exam.save();
