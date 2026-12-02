@@ -143,14 +143,20 @@ function applicationBody(doc: Doc, app: Loose, img: Img) {
       ...(app.lateFee ? [['Late fee (included)', inr(app.lateFee)] as [string, string]] : []),
       ['Status', app.status.toUpperCase()],
       ...(app.corrections ? [['Corrected', `${app.corrections} time(s), last on ${fmtDate(app.correctedAt)}`] as [string, string]] : []),
-      ...((app.exam.questions || []) as Loose[]).filter((q) => app.answers?.[q.key] !== undefined).map((q) => [q.label, typeof app.answers[q.key] === 'boolean' ? (app.answers[q.key] ? 'Yes' : 'No') : String(app.answers[q.key])] as [string, string]),
     ],
     { width: W - 120 },
   );
+  const end = doc.y;
   const bx = M + W - 110;
   imageBox(doc, img.photo, bx, top, 110, 130, 'Photograph');
   imageBox(doc, img.signature, bx, top + 145, 110, 40, 'Signature');
-  doc.y = Math.max(doc.y, top + 200);
+  doc.y = Math.max(end, top + 200);
+
+  const answers = ((app.exam.questions || []) as Loose[]).filter((q) => app.answers?.[q.key] !== undefined).map((q) => [q.label, typeof app.answers[q.key] === 'boolean' ? (app.answers[q.key] ? 'Yes' : 'No') : String(app.answers[q.key])] as [string, string]);
+  if (answers.length) {
+    section(doc, 'Advertisement-specific details');
+    kv(doc, answers, { keyW: 0.55 });
+  }
 
   section(doc, 'Personal details');
   kv(
