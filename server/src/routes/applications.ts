@@ -7,7 +7,7 @@ import { env } from '../config/env.js';
 import { buildSnapshot, newApplicationNo, newConfirmationNo } from '../services/applications.js';
 import { checkEligibility } from '../services/eligibility.js';
 import { notify } from '../services/notify.js';
-import { formGaps, formSchema, cleanForm, endOfDay } from '../services/appForm.js';
+import { formGaps, formSchema, cleanForm, endOfDay, type FormInput } from '../services/appForm.js';
 import { applyLateFee, assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
 import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { profileGaps } from '../services/profile.js';
@@ -97,6 +97,8 @@ r.post('/:id/confirm', async (req, res) => {
   if (gaps.length) throw new HttpError(422, 'Complete your profile before confirming', gaps.map((g) => g.message));
   const eligibility = checkEligibility(app.exam, profile);
   if (!eligibility.eligible) throw new HttpError(422, 'You are not eligible for this advertisement', eligibility.reasons);
+  // Re-check saved choices against the advertisement as it is now (options or questions may have changed).
+  app.set(cleanForm(app.exam, { preferredCenter: app.preferredCenter || undefined, postCode: app.postCode || undefined, medium: app.medium || undefined, answers: (app.answers || {}) as FormInput['answers'] }));
   const formMissing = formGaps(app.exam, app);
   if (formMissing.length) throw new HttpError(400, formMissing[0], formMissing);
   app.set({
