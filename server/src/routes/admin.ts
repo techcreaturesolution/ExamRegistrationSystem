@@ -203,10 +203,12 @@ r.get('/applications/:id', async (req, res) => {
 });
 
 r.patch('/applications/:id/review', async (req, res) => {
-  const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default('') }).parse(req.body);
+  const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
   if (!app) throw new HttpError(404, 'Application not found');
   if (app.status === 'draft') throw new HttpError(400, 'Candidate has not confirmed this application');
+  if (app.status === 'withdrawn') throw new HttpError(400, 'The candidate has withdrawn this application');
+  if (body.corrections !== undefined && body.corrections !== (app.corrections || 0)) throw new HttpError(409, 'The candidate corrected this application after you opened it. Reload and review it again.');
   if (body.decision === 'verified' && app.feeStatus === 'pending') throw new HttpError(400, 'Fee is not paid yet');
   if (body.decision === 'rejected' && !body.remarks) throw new HttpError(400, 'Give a reason for rejection');
   app.status = body.decision;

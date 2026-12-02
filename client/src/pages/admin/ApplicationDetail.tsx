@@ -77,7 +77,7 @@ export default function ApplicationDetail() {
           {a.rollNo && <Row label="Roll No.">{a.rollNo}</Row>}
           <Alert>{error}</Alert>
           <Alert kind="success">{msg}</Alert>
-          {a.status !== 'draft' && (
+          {a.status !== 'draft' && a.status !== 'withdrawn' && (
             <div className="mt-3 space-y-3">
               {a.feeStatus === 'pending' && (
                 <div className="flex gap-2">
@@ -96,14 +96,14 @@ export default function ApplicationDetail() {
                 <textarea className="input" rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Required for rejection" />
               </Field>
               <div className="flex flex-wrap gap-2">
-                <button className="btn-success" disabled={a.status === 'verified'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'verified', remarks }), 'Verified')}>
+                <button className="btn-success" disabled={a.status === 'verified'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'verified', remarks, corrections: a.corrections || 0 }), 'Verified')}>
                   Verify
                 </button>
-                <button className="btn-danger" disabled={a.status === 'rejected'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'rejected', remarks }), 'Rejected')}>
+                <button className="btn-danger" disabled={a.status === 'rejected'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'rejected', remarks, corrections: a.corrections || 0 }), 'Rejected')}>
                   Reject
                 </button>
                 {a.status !== 'confirmed' && (
-                  <button className="btn-secondary" onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'confirmed', remarks }), 'Moved back to confirmed')}>
+                  <button className="btn-secondary" onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'confirmed', remarks, corrections: a.corrections || 0 }), 'Moved back to confirmed')}>
                     Reset review
                   </button>
                 )}
