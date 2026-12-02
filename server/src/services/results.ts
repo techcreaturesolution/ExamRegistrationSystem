@@ -116,7 +116,7 @@ export async function computeResults(exam: ExamDoc) {
 
 /** Suggested cut-off per category: the score of the last candidate within vacancies × ratio (GEN counts the open merit list). */
 export async function suggestCutoffs(exam: ExamDoc, ratio: number) {
-  const rows = await Result.find({ exam: exam._id, absent: false, score: { $ne: null } }).sort({ rank: 1 }).select('score category').lean();
+  const rows = await Result.find({ exam: exam._id, absent: false, score: { $ne: null } }).sort({ score: -1 }).select('score category').lean();
   const vac = (exam.vacancies || {}) as Partial<Record<Category, number>>;
   return Object.fromEntries(
     CATEGORIES.map((c) => {
@@ -128,5 +128,5 @@ export async function suggestCutoffs(exam: ExamDoc, ratio: number) {
 }
 
 export function objectionWindow(exam: Pick<ExamDoc, 'objectionStart' | 'objectionEnd'>, now = new Date()): boolean {
-  return Boolean(exam.objectionStart && exam.objectionEnd && now >= exam.objectionStart && now <= new Date(new Date(exam.objectionEnd).setUTCHours(23, 59, 59, 999)));
+  return Boolean(exam.objectionStart && exam.objectionEnd && now >= exam.objectionStart && now <= exam.objectionEnd);
 }

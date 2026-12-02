@@ -822,6 +822,10 @@ test('answer key, paid objections, final key, score upload, normalisation, cut-o
   assert.equal((await settings({ normalisation: 'zscore' })).status, 200);
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/compute`)).data.qualified, 2);
   assert.deepEqual(await list(), [['R1', 10, 1, true], ['R3', 6.83, 2, true], ['R2', 3.66, 3, false], ['R4', null, null, false]]);
+  const sugg3 = (await call(adm, 'GET', `/admin/exams/${exam._id}/cutoff-suggestion?ratio=3`)).data.suggestion;
+  assert.deepEqual([sugg3.GEN, sugg3.SC], [3.66, 6.83], 'suggestion follows score order, not insertion order');
+  const { objectionWindow } = await import('../src/services/results.js');
+  assert.equal(objectionWindow({ objectionStart: new Date(Date.now() - day), objectionEnd: new Date(Date.now() - 60000) }), false, 'closes at the exact time set');
 
   assert.equal((await call(null, 'GET', `/public/exams/${exam._id}/merit-list.pdf`)).status, 404);
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 200);
