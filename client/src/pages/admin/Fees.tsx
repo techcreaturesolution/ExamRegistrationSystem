@@ -112,11 +112,12 @@ export default function Fees() {
         <Spinner />
       ) : (
         <>
-          <div className="grid gap-4 md:grid-cols-4">
-            <Stat label="Fees collected" value={inr(paid.amount)} hint={`${paid.count} application(s)`} tone="text-emerald-700" />
-            <Stat label="Fees outstanding" value={inr(pending.amount)} hint={`${pending.count} application(s)`} tone="text-amber-700" />
+          <div className="grid gap-4 md:grid-cols-4 xl:grid-cols-5">
+            <Stat label="Fees collected" value={inr(paid.amount)} hint={`${paid.count} application(s)${q.from || q.to ? ' in the selected dates' : ''}`} tone="text-emerald-700" />
+            <Stat label="Fees outstanding" value={inr(pending.amount)} hint={`${pending.count} application(s), as of today`} tone="text-amber-700" />
             <Stat label="Online" value={inr(rep.byMode.online?.amount)} hint={`${rep.byMode.online?.count || 0} payment(s)`} />
             <Stat label="Challan" value={inr(rep.byMode.challan?.amount)} hint={`${rep.byMode.challan?.count || 0} payment(s)`} />
+            {rep.byMode.unknown && <Stat label="Mode not recorded" value={inr(rep.byMode.unknown.amount)} hint={`${rep.byMode.unknown.count} payment(s), marked paid before modes were tracked`} />}
           </div>
           <div className="grid gap-4 lg:grid-cols-3">
             <Breakdown title="Paid by category" data={rep.byCategory} labels={CATEGORY_LABELS} />

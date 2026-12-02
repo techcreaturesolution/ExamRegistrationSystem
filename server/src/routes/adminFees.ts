@@ -130,6 +130,8 @@ function reportFilter(q: Record<string, unknown>) {
 r.get('/reports/fees', async (req, res) => {
   const { f, paid } = reportFilter(req.query as Record<string, unknown>);
   const paidMatch = { ...f, feeStatus: 'paid', ...(paid ? { paidAt: paid } : {}) };
+  // Collected amounts honour the paid-date range; outstanding is always the current position.
+  const paidCond = { $and: [{ $eq: ['$feeStatus', 'paid'] }, ...(paid?.$gte ? [{ $gte: ['$paidAt', paid.$gte] }] : []), ...(paid?.$lte ? [{ $lte: ['$paidAt', paid.$lte] }] : [])] };
   const payMatch = f.exam ? { application: { $in: await Application.find({ exam: f.exam }).distinct('_id') } } : {};
   const [byStatus, byMode, byCategory, byDay, byExam, gateway, onlineNoPayment, extraPaid] = await Promise.all([
     Application.aggregate([{ $match: f }, { $group: { _id: '$feeStatus', count: { $sum: 1 }, amount: { $sum: '$feeAmount' } } }]),
@@ -143,7 +145,7 @@ r.get('/reports/fees', async (req, res) => {
     ]),
     Application.aggregate([
       { $match: f },
-      { $group: { _id: '$exam', paid: { $sum: { $cond: [{ $eq: ['$feeStatus', 'paid'] }, '$feeAmount', 0] } }, pending: { $sum: { $cond: [{ $eq: ['$feeStatus', 'pending'] }, '$feeAmount', 0] } }, count: { $sum: 1 } } },
+      { $group: { _id: '$exam', paid: { $sum: { $cond: [paidCond, '$feeAmount', 0] } }, pending: { $sum: { $cond: [{ $eq: ['$feeStatus', 'pending'] }, '$feeAmount', 0] } }, count: { $sum: 1 } } },
       { $lookup: { from: 'exams', localField: '_id', foreignField: '_id', as: 'exam' } },
       { $unwind: '$exam' },
       { $project: { _id: 0, examId: '$_id', advtNo: '$exam.advtNo', title: '$exam.title', paid: 1, pending: 1, count: 1 } },
@@ -170,7 +172,7 @@ r.get('/reports/fees', async (req, res) => {
   ]);
   const map = (xs: any[]) => Object.fromEntries(xs.map((x: any) => [x._id ?? 'unknown', { count: x.count, amount: x.amount }]));
   res.json({
-    byStatus: map(byStatus),
+    byStatus: { ...map(byStatus), paid: { count: byMode.reduce((n, x) => n + x.count, 0), amount: byMode.reduce((n, x) => n + x.amount, 0) } },
     byMode: map(byMode),
     byCategory: map(byCategory),
     byDay: byDay.map((x) => ({ date: x._id, count: x.count, amount: x.amount })),

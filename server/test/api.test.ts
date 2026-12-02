@@ -356,6 +356,16 @@ test('PDF downloads, QR verification, PayU/CCAvenue returns, recheck, refunds, b
   assert.ok(rep.data.byMode.online.count >= 1);
   assert.ok(rep.data.gateway.some((g: Json) => g.provider === 'payu' && g.status === 'paid'));
 
+  // Paid-date filter applies to collected totals and per-advertisement collections; a fee paid without a recorded mode is reported as unknown
+  await Application.create({ user: new mongoose.Types.ObjectId(), exam: app.exam, applicationNo: 'LEGACY0001', status: 'confirmed', category: 'GEN', feeAmount: 50, feeStatus: 'paid', paidAt: new Date() });
+  rep = await call(adm, 'GET', '/admin/reports/fees');
+  assert.equal(rep.data.byMode.unknown.amount, 50);
+  assert.equal(rep.data.byStatus.paid.amount, Object.values(rep.data.byMode as Record<string, Json>).reduce((n: number, x: Json) => n + x.amount, 0));
+  const future = await call(adm, 'GET', '/admin/reports/fees?from=2099-01-01');
+  assert.equal(future.data.byStatus.paid.amount, 0);
+  assert.ok(future.data.byExam.every((e: Json) => e.paid === 0));
+  await Application.deleteOne({ applicationNo: 'LEGACY0001' });
+
   // CCAvenue: encrypted response
   await reset();
   Object.assign(env.ccavenue, { merchantId: 'M1', accessCode: 'AC1', workingKey: 'WK_TEST_0123456789', test: true });
