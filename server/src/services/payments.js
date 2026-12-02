@@ -13,7 +13,7 @@ export const paymentProvider = () => (razorpayEnabled() ? 'razorpay' : env.demoM
 const hmac = (secret, data) => crypto.createHmac('sha256', secret).update(data).digest('hex');
 const safeEqual = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export const checkoutSignatureValid = (orderId, paymentId, signature) => safeEqual(hmac(env.razorpay.keySecret, `${orderId}|${paymentId}`), signature);
+export const checkoutSignatureValid = (orderId, paymentId, signature) => Boolean(env.razorpay.keySecret) && safeEqual(hmac(env.razorpay.keySecret, `${orderId}|${paymentId}`), signature);
 export const webhookSignatureValid = (rawBody, signature) => Boolean(env.razorpay.webhookSecret) && safeEqual(hmac(env.razorpay.webhookSecret, rawBody), signature);
 
 export function assertPayable(app) {
