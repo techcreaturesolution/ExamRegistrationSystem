@@ -66,7 +66,7 @@ export function ApplicationSheet({ app }: SheetProps) {
               <th>OTR No.</th>
               <td className="font-mono">{s.user?.registrationNo}</td>
               <th>Post</th>
-              <td>{app.exam.postName}</td>
+              <td>{app.postName || app.exam.postName}</td>
             </tr>
             <tr>
               <th>Candidate name</th>
@@ -195,6 +195,32 @@ export function ApplicationSheet({ app }: SheetProps) {
           </table>
         </>
       )}
+      {(app.medium || (app.exam.questions || []).some((q) => app.answers?.[q.key] !== undefined)) && (
+        <>
+          <div className="mt-3 font-bold">Advertisement-specific details</div>
+          <table>
+            <tbody>
+              {app.medium && (
+                <tr>
+                  <th className="w-1/2">Exam medium</th>
+                  <td>{app.medium}</td>
+                </tr>
+              )}
+              {(app.exam.questions || [])
+                .filter((q) => app.answers?.[q.key] !== undefined)
+                .map((q) => {
+                  const v = app.answers?.[q.key];
+                  return (
+                    <tr key={q.key}>
+                      <th className="w-1/2">{q.label}</th>
+                      <td>{typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v)}</td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </>
+      )}
       <table className="mt-3">
         <tbody>
           <tr>
@@ -313,7 +339,7 @@ export function CallLetterSheet({ app }: SheetProps) {
             </tr>
             <tr>
               <th>Post</th>
-              <td>{app.exam.postName}</td>
+              <td>{app.postName || app.exam.postName}</td>
             </tr>
             <tr>
               <th>Exam date</th>
