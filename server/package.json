@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "cross-env NODE_ENV=development tsx watch src/index.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/index.js",
     "typecheck": "tsc",
@@ -41,6 +41,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/pdfkit": "^0.17.7",
     "@types/qrcode": "^1.5.6",
+    "cross-env": "^10.1.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "tsx": "^4.23.15",
