@@ -10,7 +10,7 @@ import { Objection } from '../models/Objection.js';
 import { Result } from '../models/Result.js';
 import { audit, diff } from '../services/audit.js';
 import { renderAnswerKey, renderMeritList } from '../services/pdf.js';
-import { computeResults, cutoffFor, objectionWindow, parseKey, suggestCutoffs } from '../services/results.js';
+import { computeResults, cutoffFor, objectionWindow, parseKey, parseResponses, suggestCutoffs } from '../services/results.js';
 import { parseCsv, toCsv } from '../utils/csv.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -203,7 +203,7 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
       errors.push(`Line ${n + 2}: no score or responses (mark absent=Y if the candidate did not appear)`);
       continue;
     }
-    if (responses && exam.questionCount && responses.replace(/[,;\s]/g, '').length !== exam.questionCount && responses.split(/[,;]/).length !== exam.questionCount) {
+    if (responses && exam.questionCount && parseResponses(responses).length !== exam.questionCount) {
       errors.push(`Line ${n + 2}: ${roll} responses do not have ${exam.questionCount} answers`);
       continue;
     }

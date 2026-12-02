@@ -23,7 +23,8 @@ export function parseKey(text: string, count: number): string[] {
 /** OMR responses, same layout as the key; '-' or blank for not attempted. */
 export function parseResponses(text: string): string[] {
   const t = String(text).toUpperCase().trim();
-  return /[,;\s]/.test(t) ? t.split(/[,;]/).map((s) => s.trim()) : t.split('');
+  if (/[,;]/.test(t)) return t.split(/[,;]/).map((s) => s.trim());
+  return /\s/.test(t) ? t.split(/\s+/) : t.split('');
 }
 
 export function scoreResponses(responses: string[], key: string[], marks: number, negative: number) {
