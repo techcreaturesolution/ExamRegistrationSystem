@@ -290,8 +290,8 @@ r.post('/:id/center', async (req, res) => {
     }
     await releaseSeat(app.exam._id, old);
   } else {
-    // Without a centre master the venue is the city itself, so move it with the preference.
-    await Application.updateOne({ _id: app._id }, { $set: { preferredCenter: city, ...(app.rollNo ? { examCenter: city, examCenterAddress: '' } : {}) }, $inc: { centerChanges: 1 } });
+    // Without a centre master the default venue is the city itself, so move it; keep a venue staff set by hand.
+    await Application.updateOne({ _id: app._id }, { $set: { preferredCenter: city, ...(app.rollNo && app.examCenter === app.preferredCenter ? { examCenter: city } : {}) }, $inc: { centerChanges: 1 } });
   }
   const updated = await Application.findById(app._id).populate<{ exam: ExamDoc }>('exam');
   await notify(req.user, { subject: `Exam centre changed – ${app.exam.advtNo}`, text: `Dear ${req.user.name},\n\nYour exam centre for application ${app.applicationNo} is now ${updated!.examCenter || city}.\n\n${env.orgName}`, sms: `Exam centre for ${app.applicationNo} changed to ${city}. ${env.orgName}` });
