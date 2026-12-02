@@ -34,7 +34,7 @@ export default function Login() {
     <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
       <h1 className="h1">{t('Login')}</h1>
       <Alert kind="success">{location.state?.message}</Alert>
-      <Alert>{error}</Alert>
+      <Alert>{error && t(error)}</Alert>
       <Field label={t('OTR number / Email / Mobile')} required>
         <input className="input" value={form.login} onChange={(e) => setForm({ ...form, login: e.target.value })} autoComplete="username" required />
       </Field>

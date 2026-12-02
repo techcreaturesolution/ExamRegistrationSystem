@@ -38,7 +38,7 @@ export default function Recover() {
     <form onSubmit={submit} className="card mx-auto max-w-lg space-y-4">
       <h1 className="h1">{t('Find a lost number')}</h1>
       <p className="text-sm text-slate-600">The number is sent to the mobile and email you registered with.</p>
-      <Alert>{error}</Alert>
+      <Alert>{error && t(error)}</Alert>
       {done && (
         <Alert kind="success">
           Sent to {done.sentTo.join(' and ')}.

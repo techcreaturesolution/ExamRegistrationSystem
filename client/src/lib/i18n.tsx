@@ -4,6 +4,15 @@ export type Lang = 'en' | 'gu';
 
 // English text is the key; missing entries fall back to English.
 const GU: Record<string, string> = {
+  'The security code is wrong or expired. Enter the new code shown.': 'સુરક્ષા કોડ ખોટો છે અથવા સમય પૂરો થયો છે. બતાવેલ નવો કોડ દાખલ કરો.',
+  'Invalid login or password': 'લોગિન અથવા પાસવર્ડ ખોટો છે',
+  'Account is disabled': 'ખાતું બંધ કરેલ છે',
+  'OTP is invalid or expired': 'OTP ખોટો છે અથવા સમય પૂરો થયો છે',
+  'No account matches these details': 'આ વિગતો સાથે કોઈ ખાતું મળ્યું નથી',
+  'No registration found for these details': 'આ વિગતો સાથે કોઈ રજીસ્ટ્રેશન મળ્યું નથી',
+  'No application found for this advertisement': 'આ જાહેરાત માટે કોઈ અરજી મળી નથી',
+  'An account with this email already exists': 'આ ઈમેલ સાથે ખાતું પહેલેથી છે',
+  'An account with this mobile number already exists': 'આ મોબાઈલ નંબર સાથે ખાતું પહેલેથી છે',
   Advertisements: 'જાહેરાતો',
   'Application Status': 'અરજીની સ્થિતિ',
   'New Registration': 'નવું રજીસ્ટ્રેશન',

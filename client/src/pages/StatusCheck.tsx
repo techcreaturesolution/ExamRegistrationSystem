@@ -29,7 +29,7 @@ export default function StatusCheck() {
     <div className="mx-auto max-w-xl space-y-4">
       <form onSubmit={submit} className="card space-y-4">
         <h1 className="h1">{t('Application Status')}</h1>
-        <Alert>{error}</Alert>
+        <Alert>{error && t(error)}</Alert>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label={t('Application / Confirmation number')} required>
             <input className="input" value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} required />

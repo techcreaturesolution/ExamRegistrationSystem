@@ -1,3 +1,4 @@
+import { useT } from '../lib/i18n';
 import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Captcha, emptyCaptcha } from '../components/Captcha';
@@ -6,6 +7,7 @@ import { api, errorMessage } from '../lib/api';
 import type { OtpIssued } from '../lib/types';
 
 export function ForgotPassword() {
+  const t = useT();
   const nav = useNavigate();
   const [f, setF] = useState({ login: '', dob: '', otp: '', newPassword: '', confirm: '' });
   const [otp, setOtp] = useState<OtpIssued | null>(null);
@@ -49,7 +51,7 @@ export function ForgotPassword() {
   return (
     <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
       <h1 className="h1">Forgot password</h1>
-      <Alert>{error}</Alert>
+      <Alert>{error && t(error)}</Alert>
       <Field label="OTR number / email / mobile" required>
         <input className="input" value={f.login} onChange={set('login')} disabled={Boolean(otp)} required />
       </Field>

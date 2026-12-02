@@ -1,3 +1,4 @@
+import { useT } from '../lib/i18n';
 import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Captcha, emptyCaptcha } from '../components/Captcha';
@@ -8,6 +9,7 @@ import { useMeta } from '../lib/meta';
 import type { OtpIssued, User } from '../lib/types';
 
 export default function Register() {
+  const t = useT();
   const { startSession } = useAuth();
   const nav = useNavigate();
   const [f, setF] = useState({ firstName: '', middleName: '', surname: '', email: '', mobile: '', dob: '', password: '', confirm: '' });
@@ -78,7 +80,7 @@ export default function Register() {
         <h1 className="h1">One Time Registration (OTR)</h1>
         <p className="text-sm text-slate-600">Enter your name exactly as printed on your SSC (10th) marksheet.</p>
       </div>
-      <Alert>{error}</Alert>
+      <Alert>{error && t(error)}</Alert>
       <div className="grid gap-4 md:grid-cols-3">
         <Field label="First name" required>
           <input className="input" value={f.firstName} onChange={set('firstName')} required />
