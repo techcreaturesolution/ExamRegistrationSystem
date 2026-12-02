@@ -54,9 +54,9 @@ r.patch('/centres/:id', requirePerm('exams'), async (req, res) => {
   const before = centre.toObject();
   centre.set(body);
   await centre.save();
-  // A roll-number batch may have taken seats while this was saved; undo a cut below the seats now in use.
+  // A roll-number batch may have taken seats while this was saved; undo the whole edit if it cut below the seats now in use.
   if (body.capacity !== undefined && body.capacity < (await maxUsed(centre._id))) {
-    centre.capacity = before.capacity;
+    centre.set(Object.fromEntries(Object.keys(body).map((k) => [k, before[k as keyof typeof before]])));
     await centre.save();
     throw new HttpError(409, 'Seats were allocated here while you saved; capacity cannot go below them. Reload and try again.');
   }
