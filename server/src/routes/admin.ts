@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES, QUESTION_TYPES } from '../models/constants.js';
@@ -163,22 +164,41 @@ r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
   let assigned = 0;
   let overflow = 0;
   let unallocated = 0;
+  const isDup = (e: unknown) => (e as { code?: number }).code === 11000;
   for (const app of pending) {
-    if (centres.length && !app.center) {
-      const seat = await reserveSeat(exam._id, preferenceOrder(centres, app.preferredCenter));
-      if (!seat) {
-        unallocated += 1;
-        continue;
+    const seat = centres.length && !app.center ? await reserveSeat(exam._id, preferenceOrder(centres, app.preferredCenter)) : null;
+    if (centres.length && !app.center && !seat) {
+      unallocated += 1;
+      continue;
+    }
+    if (seat) app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
+    // Only save if no overlapping batch has taken this application; retry on a roll number another batch just used.
+    app.$where = { status: 'verified', rollNo: { $exists: false }, center: seat ? null : (app.center ?? null) };
+    let saved = false;
+    for (;;) {
+      while (used.has(`${body.prefix}${n}`)) n += 1;
+      app.rollNo = `${body.prefix}${n}`;
+      used.add(app.rollNo);
+      try {
+        await app.save();
+        saved = true;
+        break;
+      } catch (e) {
+        if (isDup(e)) continue;
+        if (!(e instanceof mongoose.Error.DocumentNotFoundError)) {
+          if (seat) await releaseSeat(exam._id, seat.center._id);
+          throw e;
+        }
+        used.delete(app.rollNo);
+        break;
       }
-      app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    }
+    if (!saved) {
+      if (seat) await releaseSeat(exam._id, seat.center._id);
+      continue;
     }
     if (app.centerOverflow) overflow += 1;
-    while (used.has(`${body.prefix}${n}`)) n += 1;
-    app.rollNo = `${body.prefix}${n}`;
-    used.add(app.rollNo);
-    app.examCenter ||= app.preferredCenter || exam.examCenters[0] || '';
-    if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
-    await app.save();
     assigned += 1;
     n += 1;
   }

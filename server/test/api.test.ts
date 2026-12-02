@@ -701,4 +701,27 @@ test('centre master, capacity-aware seats with overflow, centre change, hall tic
   assert.equal((await call(tok, 'POST', `/applications/${id}/center`, { city: 'Nearby' })).status, 400, 'hall tickets released');
   const logs = (await call(adm, 'GET', '/admin/audit?entity=centre')).data.logs;
   assert.ok(logs.some((l: Json) => l.action === 'centre.update' && l.changes?.capacity?.to === 3));
+
+  // Deactivate/Activate sends only `active` and must keep the other fields.
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { order: 7 })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: false })).status, 200);
+  const toggled = (await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: true })).data.centre;
+  assert.deepEqual([toggled.address, toggled.order, toggled.capacity, toggled.active], ['Main Road', 7, 1, true]);
+
+  // Two overlapping roll-number batches: every application gets one seat and one roll number, and seat counts match.
+  for (let i = 5; i < 8; i += 1) {
+    const u = new User({ role: 'candidate', name: `Seat Cand ${i}`, email: `seat${i}@example.com`, mobile: `98000000${10 + i}` });
+    await u.setPassword('SeatPass123');
+    await u.save();
+    await Application.create({ user: u._id, exam: exam._id, applicationNo: `SEAT${i}`, confirmationNo: `SEATC${i}`, status: 'verified', category: 'GEN', preferredCenter: 'Nearby', feeStatus: 'paid', confirmedAt: new Date(), snapshot: { personal: { surname: 'Cand', firstName: `Seat${i}`, dob: new Date('1999-01-01') }, user: { name: `Seat Cand ${i}` }, documents: {} } });
+  }
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { capacity: 10 })).status, 200);
+  const batches = await Promise.all([1, 2].map(() => call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, { prefix: 'S', startFrom: 1 })));
+  assert.ok(batches.every((b) => b.status === 200), JSON.stringify(batches.map((b) => b.data)));
+  assert.equal(batches[0].data.assigned + batches[1].data.assigned, 4, 'candidate 4 and the three new ones, once each');
+  const all = await Application.find({ exam: exam._id }).lean();
+  assert.ok(all.every((a) => a.rollNo && a.center));
+  assert.equal(new Set(all.map((a) => a.rollNo)).size, all.length);
+  const seats = (await call(adm, 'GET', `/admin/exams/${exam._id}/seating`)).data.centres;
+  for (const c of seats) assert.equal(c.used, all.filter((a) => String(a.center) === String(c._id)).length, `seat count at ${c.code}`);
 });
