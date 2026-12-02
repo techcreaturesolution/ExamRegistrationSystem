@@ -294,7 +294,7 @@ r.post('/:id/center', async (req, res) => {
     await Application.updateOne({ _id: app._id }, { $set: { preferredCenter: city, ...(app.rollNo && app.examCenter === app.preferredCenter ? { examCenter: city } : {}) }, $inc: { centerChanges: 1 } });
   }
   const updated = await Application.findById(app._id).populate<{ exam: ExamDoc }>('exam');
-  await notify(req.user, { subject: `Exam centre changed – ${app.exam.advtNo}`, text: `Dear ${req.user.name},\n\nYour exam centre for application ${app.applicationNo} is now ${updated!.examCenter || city}.\n\n${env.orgName}`, sms: `Exam centre for ${app.applicationNo} changed to ${city}. ${env.orgName}` });
+  await notify(req.user, { subject: `Exam centre changed – ${app.exam.advtNo}`, text: `Dear ${req.user.name},\n\nYour exam centre for application ${app.applicationNo} is now ${updated!.examCenter || city}.\n\n${env.orgName}`, sms: `Exam centre for ${app.applicationNo} changed to ${updated!.examCenter || city}. ${env.orgName}` });
   res.json({ application: updated });
 });
 

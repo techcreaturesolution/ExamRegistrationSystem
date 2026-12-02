@@ -32,8 +32,8 @@ export default function CentreChange({ appId, current, examCenter, overflow, onC
     setError('');
     setMsg('');
     try {
-      await api.post(`/applications/${appId}/center`, { city });
-      setMsg(`Centre changed to ${city}.`);
+      const r = await api.post(`/applications/${appId}/center`, { city });
+      setMsg(`Centre changed to ${r.data.application?.examCenter || city}.`);
       setCity('');
       await load();
       await onChanged();
