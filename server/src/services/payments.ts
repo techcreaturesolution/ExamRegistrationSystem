@@ -124,10 +124,15 @@ export async function completePayment(payment: PaymentDoc, paymentId: string) {
     await payment.save();
   }
   const app = await Application.findOneAndUpdate(
-    { _id: payment.application, feeStatus: 'pending' },
+    // An order made before a correction or late fee changed the fee does not settle the new amount.
+    { _id: payment.application, feeStatus: 'pending', feeAmount: payment.amount },
     { feeStatus: 'paid', paymentMode: 'online', paymentRef: payment.paymentId, paidAt: payment.paidAt },
     { returnDocument: 'after' },
   ).populate<{ exam: Pick<ExamDoc, 'advtNo' | 'title'> | null }>('exam', 'advtNo title');
+  if (!app && (await Application.exists({ _id: payment.application, feeStatus: 'pending' }))) {
+    payment.error = 'Paid amount differs from the current fee; to be refunded or adjusted by the accounts section';
+    await payment.save();
+  }
   if (app) {
     const user = await User.findById(app.user);
     if (user)
