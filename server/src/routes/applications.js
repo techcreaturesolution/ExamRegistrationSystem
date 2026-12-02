@@ -2,8 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { Exam } from '../models/Exam.js';
+import { Payment } from '../models/Payment.js';
+import { env } from '../config/env.js';
 import { buildSnapshot, newApplicationNo, newConfirmationNo } from '../services/applications.js';
 import { checkEligibility } from '../services/eligibility.js';
+import { notify } from '../services/notify.js';
+import { assertPayable, checkoutSignatureValid, completePayment, createOrder } from '../services/payments.js';
 import { profileGaps } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
@@ -93,7 +97,52 @@ r.post('/:id/confirm', async (req, res) => {
     snapshot: buildSnapshot(req.user, profile),
   });
   await app.save();
+  await notify(req.user, {
+    subject: `Application confirmed – ${app.exam.advtNo}`,
+    text: `Dear ${req.user.name},\n\nYour application for ${app.exam.title} (Advt. ${app.exam.advtNo}) is confirmed.\nApplication No.: ${app.applicationNo}\nConfirmation No.: ${app.confirmationNo}\n${app.feeStatus === 'pending' ? `Fee due: Rs. ${app.feeAmount}. Pay online or with the challan at ${env.publicUrl}/applications/${app._id}\n` : ''}\n${env.orgName}`,
+    sms: `Application ${app.applicationNo} for ${app.exam.advtNo} confirmed. Confirmation no. ${app.confirmationNo}. ${env.orgName}`,
+  });
   res.json({ application: app });
+});
+
+r.get('/:id/payments', async (req, res) => {
+  const app = await ownApplication(req);
+  res.json({ payments: await Payment.find({ application: app._id }).select('-__v').sort({ createdAt: -1 }) });
+});
+
+r.post('/:id/payment/order', async (req, res) => {
+  const app = await ownApplication(req);
+  assertPayable(app);
+  const payment = await createOrder(app);
+  res.status(201).json({
+    provider: payment.provider,
+    keyId: payment.provider === 'razorpay' ? env.razorpay.keyId : undefined,
+    orderId: payment.orderId,
+    amount: Math.round(payment.amount * 100),
+    currency: payment.currency,
+    name: env.orgName,
+    description: `Fee – ${app.exam.advtNo} (${app.applicationNo})`,
+    prefill: { name: req.user.name, email: req.user.email, contact: req.user.mobile },
+  });
+});
+
+r.post('/:id/payment/verify', async (req, res) => {
+  const app = await ownApplication(req);
+  const body = z.object({ orderId: z.string().min(1), paymentId: z.string().trim().max(80).optional(), signature: z.string().max(200).optional() }).parse(req.body);
+  const payment = await Payment.findOne({ orderId: body.orderId, application: app._id });
+  if (!payment) throw new HttpError(404, 'Payment order not found');
+  if (payment.status === 'paid') return res.json({ application: await completePayment(payment, payment.paymentId) });
+  assertPayable(app);
+  if (payment.provider === 'razorpay') {
+    if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature)) {
+      payment.set({ status: 'failed', error: 'Signature verification failed' });
+      await payment.save();
+      throw new HttpError(400, 'Payment verification failed');
+    }
+    return res.json({ application: await completePayment(payment, body.paymentId) });
+  }
+  if (!env.demoMode) throw new HttpError(400, 'Demo payments are disabled');
+  res.json({ application: await completePayment(payment, `DEMO${Date.now().toString(36).toUpperCase()}`) });
 });
 
 r.get('/:id/call-letter', async (req, res) => {

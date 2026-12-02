@@ -5,6 +5,9 @@ import { CATEGORIES, CATEGORY_LABELS, EDU_LABELS, EDU_LEVELS } from '../models/c
 import { Exam } from '../models/Exam.js';
 import { User } from '../models/User.js';
 import { publicRules } from '../services/files.js';
+import { mailProvider } from '../services/mail.js';
+import { paymentProvider } from '../services/payments.js';
+import { smsProvider } from '../services/sms.js';
 import { HttpError } from '../utils/httpError.js';
 import { env } from '../config/env.js';
 
@@ -12,7 +15,7 @@ const r = Router();
 
 export const PUBLIC_EXAM_FIELDS = '-__v';
 
-r.get('/meta', (_req, res) => res.json({ orgName: env.orgName, categories: CATEGORIES.map((c) => ({ code: c, label: CATEGORY_LABELS[c] })), eduLevels: EDU_LEVELS.map((l) => ({ code: l, label: EDU_LABELS[l] })), uploadRules: publicRules() }));
+r.get('/meta', (_req, res) => res.json({ orgName: env.orgName, categories: CATEGORIES.map((c) => ({ code: c, label: CATEGORY_LABELS[c] })), eduLevels: EDU_LEVELS.map((l) => ({ code: l, label: EDU_LABELS[l] })), uploadRules: publicRules(), features: { otpChannels: env.otp.channels, payment: paymentProvider(), sms: smsProvider(), mail: mailProvider() } }));
 
 r.get('/exams', async (req, res) => {
   const filter = { status: { $in: ['published', 'closed'] } };

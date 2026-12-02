@@ -17,6 +17,7 @@ import authRoutes from './routes/auth.js';
 import examRoutes from './routes/exams.js';
 import fileRoutes from './routes/files.js';
 import profileRoutes from './routes/profile.js';
+import { razorpayWebhook } from './routes/webhooks.js';
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
+  app.post('/api/webhooks/razorpay', express.raw({ type: '*/*', limit: '1mb' }), razorpayWebhook);
   app.use(express.json({ limit: '1mb' }));
   if (env.nodeEnv !== 'test') app.use(morgan('dev'));
 

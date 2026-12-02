@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui.jsx';
 import { api, errorMessage } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
+import { useMeta } from '../lib/meta.js';
 
 export default function Register() {
   const { startSession } = useAuth();
@@ -11,16 +12,38 @@ export default function Register() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const [otp, setOtp] = useState(null);
+  const [codes, setCodes] = useState({ sms: '', email: '' });
+  const meta = useMeta();
+  const channels = meta?.features?.otpChannels || [];
+  const set = (k) => (e) => {
+    setF({ ...f, [k]: e.target.value });
+    if ((k === 'mobile' || k === 'email') && otp) setOtp(null);
+  };
+
+  async function sendOtp() {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api.post('/auth/register/send-otp', { email: f.email, mobile: f.mobile });
+      setOtp(r.data.otp);
+      setCodes({ sms: '', email: '' });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e) {
     e.preventDefault();
     if (f.password !== f.confirm) return setError('Passwords do not match');
+    if (channels.length && !otp) return sendOtp();
     setBusy(true);
     setError('');
     try {
       const { confirm: _c, ...body } = f;
-      const r = await api.post('/auth/register', body);
+      const r = await api.post('/auth/register', { ...body, mobileOtp: codes.sms || undefined, emailOtp: codes.email || undefined });
       startSession(r.data);
       setDone(r.data.user);
     } catch (err) {
@@ -76,9 +99,24 @@ export default function Register() {
           <input className="input" type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" required />
         </Field>
       </div>
+      {otp && (
+        <div className="space-y-3 rounded-lg border border-brand-200 bg-brand-50 p-4">
+          <div className="text-sm font-medium">Enter the OTP{otp.length > 1 ? 's' : ''} sent to verify your contact details</div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {otp.map((o) => (
+              <Field key={o.channel} label={o.channel === 'sms' ? `Mobile OTP (sent to ${o.sentTo})` : `Email OTP (sent to ${o.sentTo})`} required hint={o.devCode ? `Demo mode, no ${o.channel === 'sms' ? 'SMS' : 'email'} provider configured: OTP is ${o.devCode}` : undefined}>
+                <input className="input font-mono tracking-widest" value={codes[o.channel]} onChange={(e) => setCodes({ ...codes, [o.channel]: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="one-time-code" required />
+              </Field>
+            ))}
+          </div>
+          <button type="button" className="link text-sm" onClick={sendOtp} disabled={busy}>
+            Resend OTP
+          </button>
+        </div>
+      )}
       <div className="flex items-center gap-3">
         <button className="btn-primary" disabled={busy}>
-          {busy ? 'Registering…' : 'Register'}
+          {busy ? 'Please wait…' : channels.length && !otp ? 'Send OTP' : 'Verify & register'}
         </button>
         <span className="text-sm text-slate-500">
           Already registered?{' '}

@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -8,7 +7,10 @@ import { ROLES } from '../models/constants.js';
 import { nextSeq } from '../models/Counter.js';
 import { Profile } from '../models/Profile.js';
 import { User } from '../models/User.js';
-import { mailEnabled, sendMail } from '../services/mail.js';
+import { mailEnabled } from '../services/mail.js';
+import { notify } from '../services/notify.js';
+import { checkOtp, consumeOtps, issueOtp, verifyOtp } from '../services/otp.js';
+import { smsEnabled } from '../services/sms.js';
 import { HttpError } from '../utils/httpError.js';
 
 const r = Router();
@@ -23,14 +25,36 @@ const password = z
 const mobile = z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number');
 const dob = z.coerce.date().refine((d) => d < new Date() && d.getUTCFullYear() > 1940, 'Enter a valid date of birth');
 
+const email = z.string().trim().toLowerCase().email();
+const otpCode = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP');
+const contactSchema = z.object({ email, mobile });
+
+async function assertContactFree({ email: e, mobile: m }) {
+  if (await User.exists({ email: e })) throw new HttpError(409, 'An account with this email already exists');
+  if (await User.exists({ mobile: m, role: ROLES.CANDIDATE })) throw new HttpError(409, 'An account with this mobile number already exists');
+}
+
+const otpTarget = { sms: (b) => b.mobile, email: (b) => b.email };
+
+// Step 1 of OTR: send OTPs to the mobile (SMS) and email being registered.
+r.post('/register/send-otp', authLimiter, async (req, res) => {
+  const body = contactSchema.parse(req.body);
+  await assertContactFree(body);
+  const otp = [];
+  for (const channel of env.otp.channels) otp.push(await issueOtp({ purpose: 'register', channel, target: otpTarget[channel](body) }));
+  res.json({ otp });
+});
+
 const registerSchema = z.object({
   firstName: z.string().trim().min(1).max(60),
   middleName: z.string().trim().max(60).optional().default(''),
   surname: z.string().trim().min(1).max(60),
-  email: z.string().trim().toLowerCase().email(),
+  email,
   mobile,
   dob,
   password,
+  mobileOtp: otpCode.optional(),
+  emailOtp: otpCode.optional(),
 });
 
 export async function newRegistrationNo() {
@@ -39,8 +63,15 @@ export async function newRegistrationNo() {
 
 r.post('/register', authLimiter, async (req, res) => {
   const body = registerSchema.parse(req.body);
-  if (await User.exists({ email: body.email })) throw new HttpError(409, 'An account with this email already exists');
-  if (await User.exists({ mobile: body.mobile, role: ROLES.CANDIDATE })) throw new HttpError(409, 'An account with this mobile number already exists');
+  await assertContactFree(body);
+  const codes = { sms: body.mobileOtp, email: body.emailOtp };
+  for (const channel of env.otp.channels) {
+    if (!codes[channel]) throw new HttpError(400, `Enter the OTP sent to your ${channel === 'sms' ? 'mobile' : 'email'}`);
+  }
+  const otps = [];
+  for (const channel of env.otp.channels) otps.push(await checkOtp({ purpose: 'register', channel, target: otpTarget[channel](body), code: codes[channel] }));
+  await consumeOtps(otps);
+  const now = new Date();
   const user = new User({
     role: ROLES.CANDIDATE,
     registrationNo: await newRegistrationNo(),
@@ -48,22 +79,23 @@ r.post('/register', authLimiter, async (req, res) => {
     email: body.email,
     mobile: body.mobile,
     dob: body.dob,
+    mobileVerifiedAt: env.otp.channels.includes('sms') ? now : undefined,
+    emailVerifiedAt: env.otp.channels.includes('email') ? now : undefined,
   });
   await user.setPassword(body.password);
   await user.save();
   await Profile.create({ user: user._id, personal: { firstName: body.firstName, middleName: body.middleName, surname: body.surname, dob: body.dob } });
-  await sendMail({
-    to: user.email,
+  await notify(user, {
     subject: 'One Time Registration successful',
     text: `Dear ${user.name},\n\nYour One Time Registration (OTR) number is ${user.registrationNo}.\nUse it (or your email / mobile) with your password to sign in at ${env.publicUrl}.\n\n${env.orgName}`,
-  }).catch(() => {});
+    sms: `Your OTR no. is ${user.registrationNo}. Use it to sign in at ${env.publicUrl}. ${env.orgName}`,
+  });
   res.status(201).json({ token: signToken(user), user: user.toSafe() });
 });
 
 r.post('/login', authLimiter, async (req, res) => {
   const { login, password: pw } = z.object({ login: z.string().trim().min(1), password: z.string().min(1) }).parse(req.body);
-  const key = login.toLowerCase();
-  const user = await User.findOne({ $or: [{ email: key }, { registrationNo: login.toUpperCase() }, { mobile: login }] });
+  const user = await findByLogin(login);
   if (!user || !(await user.checkPassword(pw))) throw new HttpError(401, 'Invalid login or password');
   if (user.status !== 'active') throw new HttpError(403, 'Account is disabled');
   user.lastLoginAt = new Date();
@@ -82,32 +114,26 @@ r.post('/change-password', requireAuth, async (req, res) => {
   res.json({ ok: true, token: signToken(req.user) });
 });
 
-const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+const findByLogin = (login) => User.findOne({ $or: [{ email: login.toLowerCase() }, { registrationNo: login.toUpperCase() }, { mobile: login }] });
+const sameDay = (a, b) => a && b && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
 
-// Reset needs email + date of birth to match; the token goes by email (SMTP) or the server log in dev.
+// Forgot password: OTR no. / email / mobile + date of birth (candidates) → OTP to the registered mobile (or email).
 r.post('/forgot-password', authLimiter, async (req, res) => {
-  const body = z.object({ email: z.string().trim().toLowerCase().email(), dob }).parse(req.body);
-  const user = await User.findOne({ email: body.email });
-  const sameDay = (a, b) => a && b && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
-  if (user && (user.role !== ROLES.CANDIDATE || sameDay(user.dob, body.dob))) {
-    const token = crypto.randomBytes(24).toString('hex');
-    user.resetTokenHash = hashToken(token);
-    user.resetTokenExpires = new Date(Date.now() + 30 * 60 * 1000);
-    await user.save();
-    await sendMail({ to: user.email, subject: 'Password reset', text: `Reset your password within 30 minutes:\n${env.publicUrl}/reset-password?token=${token}\n\n${env.orgName}` });
-    if (env.nodeEnv !== 'production' && !mailEnabled()) return res.json({ ok: true, devResetToken: token });
-  }
-  res.json({ ok: true });
+  const body = z.object({ login: z.string().trim().min(3).max(80), dob: dob.optional() }).parse(req.body);
+  const user = await findByLogin(body.login);
+  if (!user || user.status !== 'active' || (user.role === ROLES.CANDIDATE && !sameDay(user.dob, body.dob))) throw new HttpError(404, 'No account matches these details');
+  const useSms = user.mobile && (smsEnabled() || !mailEnabled());
+  const otp = await issueOtp({ purpose: 'reset', channel: useSms ? 'sms' : 'email', target: String(user._id), sendTo: useSms ? user.mobile : user.email });
+  res.json({ ok: true, otp });
 });
 
 r.post('/reset-password', authLimiter, async (req, res) => {
-  const body = z.object({ token: z.string().min(10), newPassword: password }).parse(req.body);
-  const user = await User.findOne({ resetTokenHash: hashToken(body.token), resetTokenExpires: { $gt: new Date() } });
-  if (!user) throw new HttpError(400, 'Reset link is invalid or expired');
+  const body = z.object({ login: z.string().trim().min(3).max(80), otp: otpCode, newPassword: password }).parse(req.body);
+  const user = await findByLogin(body.login);
+  if (!user) throw new HttpError(400, 'OTP is invalid or expired');
+  await verifyOtp({ purpose: 'reset', target: String(user._id), code: body.otp });
   await user.setPassword(body.newPassword);
   user.passwordChangedAt = new Date();
-  user.resetTokenHash = undefined;
-  user.resetTokenExpires = undefined;
   await user.save();
   res.json({ ok: true });
 });

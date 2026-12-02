@@ -217,9 +217,9 @@ export function ApplicationSheet({ app }) {
 function ChallanCopy({ app, copy }) {
   const s = app.snapshot;
   return (
-    <div className="border border-dashed border-black p-3">
+    <div className="min-w-0 border border-dashed border-black p-2">
       <div className="mb-1 text-center text-xs font-bold uppercase">{copy}</div>
-      <table>
+      <table className="challan-table">
         <tbody>
           <tr>
             <th>Challan No.</th>
@@ -269,7 +269,7 @@ export function ChallanSheet({ app }) {
           <ChallanCopy key={c} app={app} copy={c} />
         ))}
       </div>
-      <p className="mt-3 text-xs">Status: {app.feeStatus === 'paid' ? `Fee received (ref. ${app.paymentRef}, ${fmtDate(app.paidAt)})` : 'Fee not received yet.'}</p>
+      <p className="mt-3 text-xs">Status: {app.feeStatus === 'paid' ? `Fee received${app.paymentMode === 'online' ? ' online' : ''} (ref. ${app.paymentRef}, ${fmtDate(app.paidAt)})` : 'Fee not received yet.'}</p>
     </div>
   );
 }
