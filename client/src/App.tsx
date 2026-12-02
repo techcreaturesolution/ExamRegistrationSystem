@@ -22,6 +22,7 @@ import { ForgotPassword, ResetPassword } from './pages/Password';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import Recover from './pages/Recover';
 import StatusCheck from './pages/StatusCheck';
 import Verify from './pages/Verify';
 
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/status" element={<StatusCheck />} />
+        <Route path="/recover" element={<Recover />} />
         <Route path="/verify/:code?" element={<Verify />} />
 
         <Route path="/dashboard" element={<Guard role="candidate"><Dashboard /></Guard>} />

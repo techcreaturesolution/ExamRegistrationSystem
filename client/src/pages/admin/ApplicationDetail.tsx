@@ -92,22 +92,28 @@ export default function ApplicationDetail() {
                   Revert fee to pending
                 </button>
               )}
-              <Field label="Remarks">
-                <textarea className="input" rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Required for rejection" />
-              </Field>
-              <div className="flex flex-wrap gap-2">
-                <button className="btn-success" disabled={a.status === 'verified'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'verified', remarks }), 'Verified')}>
-                  Verify
-                </button>
-                <button className="btn-danger" disabled={a.status === 'rejected'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'rejected', remarks }), 'Rejected')}>
-                  Reject
-                </button>
-                {a.status !== 'confirmed' && (
-                  <button className="btn-secondary" onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'confirmed', remarks }), 'Moved back to confirmed')}>
-                    Reset review
-                  </button>
-                )}
-              </div>
+              {a.status === 'withdrawn' ? (
+                <div className="text-sm text-slate-600">The candidate withdrew this application; it cannot be reviewed.</div>
+              ) : (
+                <>
+                  <Field label="Remarks">
+                    <textarea className="input" rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Required for rejection" />
+                  </Field>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-success" disabled={a.status === 'verified'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'verified', remarks, corrections: a.corrections || 0 }), 'Verified')}>
+                      Verify
+                    </button>
+                    <button className="btn-danger" disabled={a.status === 'rejected'} onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'rejected', remarks, corrections: a.corrections || 0 }), 'Rejected')}>
+                      Reject
+                    </button>
+                    {a.status !== 'confirmed' && (
+                      <button className="btn-secondary" onClick={() => act(() => api.patch(`/admin/applications/${id}/review`, { decision: 'confirmed', remarks, corrections: a.corrections || 0 }), 'Moved back to confirmed')}>
+                        Reset review
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

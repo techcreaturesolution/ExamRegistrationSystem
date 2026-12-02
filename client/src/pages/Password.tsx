@@ -1,15 +1,20 @@
+import { useT } from '../lib/i18n';
 import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { Captcha, emptyCaptcha } from '../components/Captcha';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import type { OtpIssued } from '../lib/types';
 
 export function ForgotPassword() {
+  const t = useT();
   const nav = useNavigate();
   const [f, setF] = useState({ login: '', dob: '', otp: '', newPassword: '', confirm: '' });
   const [otp, setOtp] = useState<OtpIssued | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cap, setCap] = useState(emptyCaptcha);
+  const [capKey, setCapKey] = useState(0);
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   async function run(fn: () => Promise<unknown>) {
@@ -25,8 +30,12 @@ export function ForgotPassword() {
   }
   const sendOtp = () =>
     run(async () => {
-      const r = await api.post('/auth/forgot-password', { login: f.login, dob: f.dob || undefined });
-      setOtp(r.data.otp);
+      try {
+        const r = await api.post('/auth/forgot-password', { login: f.login, dob: f.dob || undefined, ...cap });
+        setOtp(r.data.otp);
+      } finally {
+        setCapKey((k) => k + 1);
+      }
     });
 
   function submit(e: FormEvent) {
@@ -42,7 +51,7 @@ export function ForgotPassword() {
   return (
     <form onSubmit={submit} className="card mx-auto max-w-md space-y-4">
       <h1 className="h1">Forgot password</h1>
-      <Alert>{error}</Alert>
+      <Alert>{error && t(error)}</Alert>
       <Field label="OTR number / email / mobile" required>
         <input className="input" value={f.login} onChange={set('login')} disabled={Boolean(otp)} required />
       </Field>
@@ -64,11 +73,12 @@ export function ForgotPassword() {
           </Field>
         </>
       )}
+      {!otp && <Captcha value={cap} onChange={setCap} reloadKey={capKey} />}
       <button className="btn-primary w-full" disabled={busy}>
         {otp ? 'Reset password' : 'Send OTP'}
       </button>
       {otp && (
-        <button type="button" className="link text-sm" onClick={sendOtp} disabled={busy}>
+        <button type="button" className="link text-sm" onClick={() => setOtp(null)} disabled={busy}>
           Resend OTP
         </button>
       )}

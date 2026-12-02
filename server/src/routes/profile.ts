@@ -4,7 +4,8 @@ import multer from 'multer';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { Application } from '../models/Application.js';
-import { CATEGORIES, DOC_KINDS, isOneOf, EDU_LEVELS, GENDERS, MARITAL, RESULT_TYPES } from '../models/constants.js';
+import { CATEGORIES, DOC_KINDS, isOneOf, EDU_LEVELS, GENDERS, MARITAL, RESULT_TYPES, SPORTS_LEVELS } from '../models/constants.js';
+import { aadhaarHash, isValidAadhaar } from '../utils/aadhaar.js';
 import { Document } from '../models/Document.js';
 import { Profile, type ProfileDoc } from '../models/Profile.js';
 import { inspectUpload } from '../services/files.js';
@@ -42,8 +43,16 @@ const personalSchema = z.object({
   maritalStatus: z.enum(MARITAL),
   nationality: str(40),
   category: z.enum(CATEGORIES),
-  casteCertificateNo: str(60),
+  casteCertificateNo: str(60).pipe(z.string().regex(/^[A-Za-z0-9/\- ]*$/, 'Certificate number may contain only letters, digits, / and -')),
   casteCertificateDate: optDate,
+  nclCertificateNo: str(60).pipe(z.string().regex(/^[A-Za-z0-9/\- ]*$/, 'Certificate number may contain only letters, digits, / and -')),
+  nclCertificateDate: optDate,
+  isWidow: z.boolean().default(false),
+  isGovtEmployee: z.boolean().default(false),
+  govtDepartment: str(120),
+  isSportsperson: z.boolean().default(false),
+  sportsLevel: z.union([z.literal(''), z.enum(SPORTS_LEVELS)]).optional().default(''),
+  aadhaar: z.union([z.literal(''), z.string().trim().refine(isValidAadhaar, 'Enter a valid 12-digit Aadhaar number')]).optional(),
   isPwD: z.boolean().default(false),
   disabilityType: str(60),
   disabilityPercent: optNum.pipe(z.number().min(0).max(100).optional()),
@@ -59,8 +68,26 @@ const personalSchema = z.object({
 r.put('/personal', async (req, res) => {
   const body = personalSchema.parse(req.body);
   if (body.dob >= new Date()) throw new HttpError(400, 'Date of birth must be in the past');
+  if (body.gender !== 'female') body.isWidow = false;
+  if (!body.isGovtEmployee) body.govtDepartment = '';
+  if (!body.isSportsperson) body.sportsLevel = '';
   const profile = await loadProfile(req.user._id);
-  profile.set('personal', { ...(profile.toObject().personal || {}), ...body });
+  const { aadhaar: aadhaarField, ...personal } = body;
+  // A full Aadhaar typed as the ID proof is treated like the Aadhaar field: hashed, and only the last 4 digits kept.
+  const idDigits = (personal.idProofNumber || '').replace(/[\s-]/g, '');
+  const idIsAadhaar = /^\d{12}$/.test(idDigits) && (/aadhaar/i.test(personal.idProofType || '') || isValidAadhaar(idDigits));
+  if (idIsAadhaar && !isValidAadhaar(idDigits)) throw new HttpError(400, 'Invalid Aadhaar number in ID proof');
+  if (idIsAadhaar) personal.idProofNumber = `XXXX XXXX ${idDigits.slice(-4)}`;
+  if (aadhaarField && idIsAadhaar && aadhaarField !== idDigits) throw new HttpError(400, 'The Aadhaar number and the ID proof number differ');
+  const aadhaar = aadhaarField || (idIsAadhaar ? idDigits : '');
+  if (aadhaar && (/aadhaar/i.test(personal.idProofType || '') || /^XXXX XXXX \d{4}$/.test(personal.idProofNumber || ''))) personal.idProofNumber = `XXXX XXXX ${aadhaar.slice(-4)}`;
+  if (aadhaar) {
+    const h = aadhaarHash(aadhaar);
+    if (await Profile.exists({ aadhaarHash: h, _id: { $ne: profile._id } })) throw new HttpError(409, 'This Aadhaar number is already registered with another OTR');
+    profile.set('aadhaarHash', h);
+    Object.assign(personal, { aadhaarLast4: aadhaar.slice(-4) });
+  }
+  profile.set('personal', { ...(profile.toObject().personal || {}), ...personal });
   await profile.save();
   req.user.name = [body.firstName, body.middleName, body.surname].filter(Boolean).join(' ');
   req.user.dob = body.dob;

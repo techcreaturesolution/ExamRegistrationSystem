@@ -3,7 +3,21 @@ export type Id = string;
 export type ISODate = string;
 export type Category = 'GEN' | 'SC' | 'ST' | 'SEBC' | 'EWS';
 export type EduLevel = 'SSC' | 'HSC' | 'ITI' | 'DIPLOMA' | 'GRADUATION' | 'POST_GRADUATION' | 'MPHIL' | 'PHD';
-export type AppStatus = 'draft' | 'confirmed' | 'verified' | 'rejected';
+export type AppStatus = 'draft' | 'confirmed' | 'verified' | 'rejected' | 'withdrawn';
+export type QuestionType = 'text' | 'yesno' | 'select' | 'number';
+export interface ExamPost {
+  code: string;
+  name: string;
+  vacancies: number;
+}
+export interface ExamQuestion {
+  key: string;
+  label: string;
+  type: QuestionType;
+  options: string[];
+  required: boolean;
+}
+export type Answer = string | number | boolean;
 export type FeeStatus = 'not_required' | 'pending' | 'paid';
 export type DocKind = 'photo' | 'signature' | 'thumb' | 'marksheet' | 'certificate';
 export type GatewayCode = 'razorpay' | 'payu' | 'ccavenue' | 'demo';
@@ -53,6 +67,15 @@ export interface Exam {
   domicileRequired: boolean;
   examCenters: string[];
   notificationUrl?: string;
+  posts: ExamPost[];
+  questions: ExamQuestion[];
+  mediums: string[];
+  correctionEnd?: ISODate;
+  lateFee: number;
+  lateFeeLastDate?: ISODate;
+  certificateValidFrom?: ISODate;
+  consentRequired: boolean;
+  consentEnd?: ISODate;
   status: 'draft' | 'published' | 'closed';
   callLetterReleased: boolean;
   isOpen?: boolean;
@@ -82,6 +105,14 @@ export interface Personal {
   category?: Category;
   casteCertificateNo?: string;
   casteCertificateDate?: ISODate;
+  nclCertificateNo?: string;
+  nclCertificateDate?: ISODate;
+  isWidow?: boolean;
+  isGovtEmployee?: boolean;
+  govtDepartment?: string;
+  isSportsperson?: boolean;
+  sportsLevel?: string;
+  aadhaarLast4?: string;
   isPwD?: boolean;
   disabilityType?: string;
   disabilityPercent?: number;
@@ -161,6 +192,7 @@ export interface ProfilePayload {
 }
 
 export interface Snapshot {
+  questions?: Pick<ExamQuestion, 'key' | 'label' | 'type'>[];
   personal: Personal;
   address: Profile['address'];
   education: Education[];
@@ -191,6 +223,16 @@ export interface Application {
   status: AppStatus;
   category?: Category;
   preferredCenter?: string;
+  postCode?: string;
+  postName?: string;
+  medium?: string;
+  answers?: Record<string, Answer>;
+  consent?: { given?: boolean; at?: ISODate };
+  corrections?: number;
+  correctedAt?: ISODate;
+  withdrawnAt?: ISODate;
+  withdrawReason?: string;
+  lateFee?: number;
   feeAmount: number;
   feeStatus: FeeStatus;
   challanNo?: string;
@@ -241,6 +283,7 @@ export interface UploadRule {
 
 export interface Meta {
   orgName: string;
+  captchaEnabled: boolean;
   categories: { code: Category; label: string }[];
   eduLevels: { code: EduLevel; label: string }[];
   uploadRules: Record<DocKind, UploadRule>;

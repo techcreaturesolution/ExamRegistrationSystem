@@ -61,6 +61,14 @@ const profileSchema = new mongoose.Schema(
       category: { type: String, enum: CATEGORIES },
       casteCertificateNo: String,
       casteCertificateDate: Date,
+      nclCertificateNo: String,
+      nclCertificateDate: Date,
+      isWidow: { type: Boolean, default: false },
+      isGovtEmployee: { type: Boolean, default: false },
+      govtDepartment: String,
+      isSportsperson: { type: Boolean, default: false },
+      sportsLevel: String,
+      aadhaarLast4: String,
       isPwD: { type: Boolean, default: false },
       disabilityType: String,
       disabilityPercent: Number,
@@ -85,6 +93,8 @@ const profileSchema = new mongoose.Schema(
       thumb: { type: ObjectId, ref: 'Document' },
     },
     declarationAccepted: { type: Boolean, default: false },
+    // Keyed hash of the Aadhaar number: one profile per Aadhaar, the number itself is never stored.
+    aadhaarHash: { type: String, select: false, unique: true, sparse: true },
   },
   { timestamps: true },
 );

@@ -27,7 +27,9 @@ export async function sendMail({ to, subject, text }: { to: string; subject: str
   const provider = mailProvider();
   const from = parseFrom(env.mail.from);
   if (provider === 'console') {
-    if (env.nodeEnv !== 'test') console.log(`[mail:console] to=${to} subject="${subject}"\n${text}`);
+    // Bodies can carry OTPs and recovered numbers; production logs only that a mail was not sent.
+    if (env.nodeEnv === 'production') console.warn(`[mail:console] no mail provider configured; mail "${subject}" not sent`);
+    else if (env.nodeEnv !== 'test') console.log(`[mail:console] to=${to} subject="${subject}"\n${text}`);
     return { sent: false };
   }
   if (provider === 'smtp') {

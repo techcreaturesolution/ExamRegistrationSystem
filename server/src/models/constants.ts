@@ -4,6 +4,8 @@ export type Role = (typeof ROLES)[keyof typeof ROLES];
 export const CATEGORIES = ['GEN', 'SC', 'ST', 'SEBC', 'EWS'] as const;
 export type Category = (typeof CATEGORIES)[number];
 export const CATEGORY_LABELS: Record<string, string> = { GEN: 'General', SC: 'Scheduled Caste', ST: 'Scheduled Tribe', SEBC: 'SEBC / OBC', EWS: 'Economically Weaker Section' };
+export const QUESTION_TYPES = ['text', 'yesno', 'select', 'number'] as const;
+export const SPORTS_LEVELS = ['district', 'state', 'national', 'international'] as const;
 export const GENDERS = ['male', 'female', 'other'] as const;
 export const MARITAL = ['unmarried', 'married', 'widow', 'divorced'] as const;
 
@@ -27,7 +29,7 @@ export const DOC_KINDS = ['photo', 'signature', 'thumb', 'marksheet', 'certifica
 export type DocKind = (typeof DOC_KINDS)[number];
 
 export const EXAM_STATUS = ['draft', 'published', 'closed'] as const;
-export const APP_STATUS = ['draft', 'confirmed', 'verified', 'rejected'] as const;
+export const APP_STATUS = ['draft', 'confirmed', 'verified', 'rejected', 'withdrawn'] as const;
 export type AppStatus = (typeof APP_STATUS)[number];
 export const FEE_STATUS = ['not_required', 'pending', 'paid'] as const;
 export type FeeStatus = (typeof FEE_STATUS)[number];

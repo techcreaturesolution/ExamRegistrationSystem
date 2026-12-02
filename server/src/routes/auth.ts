@@ -9,6 +9,7 @@ import { Profile } from '../models/Profile.js';
 import { User } from '../models/User.js';
 import { mailEnabled } from '../services/mail.js';
 import { notify } from '../services/notify.js';
+import { assertCaptcha } from '../services/captcha.js';
 import { checkOtp, consumeOtps, issueOtp, verifyOtp } from '../services/otp.js';
 import { smsEnabled } from '../services/sms.js';
 import { HttpError } from '../utils/httpError.js';
@@ -40,6 +41,7 @@ const otpTarget = { sms: (b: { mobile: string }) => b.mobile, email: (b: { email
 r.post('/register/send-otp', authLimiter, async (req, res) => {
   const body = contactSchema.parse(req.body);
   await assertContactFree(body);
+  await assertCaptcha(req.body);
   const otp: Awaited<ReturnType<typeof issueOtp>>[] = [];
   for (const channel of env.otp.channels) otp.push(await issueOtp({ purpose: 'register', channel, target: otpTarget[channel](body) }));
   res.json({ otp });
@@ -64,6 +66,8 @@ export async function newRegistrationNo() {
 r.post('/register', authLimiter, async (req, res) => {
   const body = registerSchema.parse(req.body);
   await assertContactFree(body);
+  // With OTP on, the CAPTCHA was checked when the OTPs were sent.
+  if (!env.otp.channels.length) await assertCaptcha(req.body);
   const codes: Record<'sms' | 'email', string | undefined> = { sms: body.mobileOtp, email: body.emailOtp };
   for (const channel of env.otp.channels) {
     if (!codes[channel]) throw new HttpError(400, `Enter the OTP sent to your ${channel === 'sms' ? 'mobile' : 'email'}`);
@@ -95,6 +99,7 @@ r.post('/register', authLimiter, async (req, res) => {
 
 r.post('/login', authLimiter, async (req, res) => {
   const { login, password: pw } = z.object({ login: z.string().trim().min(1), password: z.string().min(1) }).parse(req.body);
+  await assertCaptcha(req.body);
   const user = await findByLogin(login);
   if (!user || !(await user.checkPassword(pw))) throw new HttpError(401, 'Invalid login or password');
   if (user.status !== 'active') throw new HttpError(403, 'Account is disabled');
@@ -120,6 +125,7 @@ const sameDay = (a: Date | string | null | undefined, b: Date | string | null | 
 // Forgot password: OTR no. / email / mobile + date of birth (candidates) → OTP to the registered mobile (or email).
 r.post('/forgot-password', authLimiter, async (req, res) => {
   const body = z.object({ login: z.string().trim().min(3).max(80), dob: dob.optional() }).parse(req.body);
+  await assertCaptcha(req.body);
   const user = await findByLogin(body.login);
   if (!user || user.status !== 'active' || (user.role === ROLES.CANDIDATE && !sameDay(user.dob, body.dob))) throw new HttpError(404, 'No account matches these details');
   const useSms = user.mobile && (smsEnabled() || !mailEnabled());

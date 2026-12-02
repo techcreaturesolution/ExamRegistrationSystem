@@ -19,7 +19,8 @@ async function check(r: globalThis.Response) {
 export async function sendSms({ mobile, text, otp }: { mobile: string; text: string; otp?: string }): Promise<{ sent: boolean }> {
   const provider = smsProvider();
   if (provider === 'console') {
-    if (env.nodeEnv !== 'test') console.log(`[sms:console] to=${mobile} ${text}`);
+    if (env.nodeEnv === 'production') console.warn('[sms:console] no SMS provider configured; SMS not sent');
+    else if (env.nodeEnv !== 'test') console.log(`[sms:console] to=${mobile} ${text}`);
     return { sent: false };
   }
   const to = `91${mobile}`;

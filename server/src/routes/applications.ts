@@ -7,12 +7,16 @@ import { env } from '../config/env.js';
 import { buildSnapshot, newApplicationNo, newConfirmationNo } from '../services/applications.js';
 import { checkEligibility } from '../services/eligibility.js';
 import { notify } from '../services/notify.js';
-import { assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
+import { formGaps, formSchema, cleanForm, endOfDay, type FormInput } from '../services/appForm.js';
+import { applyLateFee, assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
 import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { profileGaps } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
 
+
+// Questions as the candidate answered them, so later advertisement edits do not change printed answers.
+const questionSnapshot = (exam: { questions?: { key: string; label: string; type: string }[] }) => (exam.questions || []).map((q) => ({ key: q.key, label: q.label, type: q.type }));
 const r = Router();
 
 async function ownApplication(req: Request) {
@@ -27,13 +31,13 @@ r.get('/', async (req, res) => {
 });
 
 r.post('/', async (req, res) => {
-  const body = z.object({ examId: z.string().min(1), preferredCenter: z.string().trim().max(80).optional().default('') }).parse(req.body);
+  const body = formSchema.extend({ examId: z.string().min(1) }).parse(req.body);
   const exam = await Exam.findById(body.examId);
   if (!exam || exam.status === 'draft') throw new HttpError(404, 'Advertisement not found');
   if (!exam.isOpen()) throw new HttpError(400, 'Online application is not open for this advertisement');
   const existing = await Application.findOne({ user: req.user._id, exam: exam._id });
   if (existing) throw new HttpError(409, 'You have already applied for this advertisement', { applicationId: String(existing._id) });
-  if (body.preferredCenter && exam.examCenters.length && !exam.examCenters.includes(body.preferredCenter)) throw new HttpError(400, 'Choose an exam centre from the list');
+  const form = cleanForm(exam, body);
   const profile = await loadProfile(req.user._id);
   const eligibility = checkEligibility(exam, profile);
   if (!eligibility.eligible) throw new HttpError(422, 'You are not eligible for this advertisement', eligibility.reasons);
@@ -41,7 +45,7 @@ r.post('/', async (req, res) => {
     user: req.user._id,
     exam: exam._id,
     applicationNo: await newApplicationNo(exam),
-    preferredCenter: body.preferredCenter,
+    ...form,
     category: profile.personal?.category,
     feeAmount: eligibility.fee,
     eligibility,
@@ -51,6 +55,8 @@ r.post('/', async (req, res) => {
 
 r.get('/:id', async (req, res) => {
   const app = await ownApplication(req);
+  // Printing the challan in the late-fee window fixes the late fee on the application, as the PDF challan does.
+  if (req.query.challan && ['confirmed', 'verified'].includes(app.status)) await applyLateFee(app);
   let live;
   if (app.status === 'draft') {
     const profile = await loadProfile(req.user._id);
@@ -62,9 +68,15 @@ r.get('/:id', async (req, res) => {
 r.patch('/:id', async (req, res) => {
   const app = await ownApplication(req);
   if (app.status !== 'draft') throw new HttpError(400, 'Confirmed applications cannot be edited');
-  const { preferredCenter } = z.object({ preferredCenter: z.string().trim().max(80) }).parse(req.body);
-  if (preferredCenter && app.exam.examCenters.length && !app.exam.examCenters.includes(preferredCenter)) throw new HttpError(400, 'Choose an exam centre from the list');
-  app.preferredCenter = preferredCenter;
+  const input = formSchema.parse(req.body);
+  const form = cleanForm(app.exam, input);
+  // Draft saves send only the answers that changed; an empty value clears one.
+  if (input.answers) {
+    const merged: Record<string, unknown> = { ...(app.answers || {}), ...form.answers };
+    for (const [k, v] of Object.entries(input.answers)) if (v === '') delete merged[k];
+    form.answers = merged as typeof form.answers;
+  }
+  app.set(form);
   await app.save();
   res.json({ application: app });
 });
@@ -85,7 +97,10 @@ r.post('/:id/confirm', async (req, res) => {
   if (gaps.length) throw new HttpError(422, 'Complete your profile before confirming', gaps.map((g) => g.message));
   const eligibility = checkEligibility(app.exam, profile);
   if (!eligibility.eligible) throw new HttpError(422, 'You are not eligible for this advertisement', eligibility.reasons);
-  if (app.exam.examCenters.length && !app.preferredCenter) throw new HttpError(400, 'Select a preferred exam centre');
+  // Re-check saved choices against the advertisement as it is now (options or questions may have changed).
+  app.set(cleanForm(app.exam, { preferredCenter: app.preferredCenter || undefined, postCode: app.postCode || undefined, medium: app.medium || undefined, answers: (app.answers || {}) as FormInput['answers'] }));
+  const formMissing = formGaps(app.exam, app);
+  if (formMissing.length) throw new HttpError(400, formMissing[0], formMissing);
   app.set({
     status: 'confirmed',
     confirmationNo: await newConfirmationNo(),
@@ -95,7 +110,7 @@ r.post('/:id/confirm', async (req, res) => {
     feeAmount: eligibility.fee,
     feeStatus: eligibility.fee > 0 ? 'pending' : 'not_required',
     challanNo: eligibility.fee > 0 ? `CH${app.applicationNo}` : undefined,
-    snapshot: buildSnapshot(req.user, profile),
+    snapshot: { ...buildSnapshot(req.user, profile), questions: questionSnapshot(app.exam) },
   });
   await app.save();
   await notify(req.user, {
@@ -103,6 +118,69 @@ r.post('/:id/confirm', async (req, res) => {
     text: `Dear ${req.user.name},\n\nYour application for ${app.exam.title} (Advt. ${app.exam.advtNo}) is confirmed.\nApplication No.: ${app.applicationNo}\nConfirmation No.: ${app.confirmationNo}\n${app.feeStatus === 'pending' ? `Fee due: Rs. ${app.feeAmount}. Pay online or with the challan at ${env.publicUrl}/applications/${app._id}\n` : ''}\n${env.orgName}`,
     sms: `Application ${app.applicationNo} for ${app.exam.advtNo} confirmed. Confirmation no. ${app.confirmationNo}. ${env.orgName}`,
   });
+  res.json({ application: app });
+});
+
+// Correction window: a confirmed (not yet verified) application can be updated from the current profile.
+r.post('/:id/correct', async (req, res) => {
+  const app = await ownApplication(req);
+  if (app.status !== 'confirmed') throw new HttpError(400, app.status === 'draft' ? 'Edit and confirm the draft instead' : 'This application can no longer be corrected');
+  const until = endOfDay(app.exam.correctionEnd || app.exam.applyEnd);
+  if (new Date() < app.exam.applyStart || (until && new Date() > until)) throw new HttpError(400, 'The correction window is closed');
+  app.set(cleanForm(app.exam, formSchema.parse(req.body || {})));
+  const profile = await loadProfile(req.user._id);
+  const gaps = profileGaps(profile);
+  if (gaps.length) throw new HttpError(422, 'Complete your profile before submitting the correction', gaps.map((g) => g.message));
+  const eligibility = checkEligibility(app.exam, profile);
+  if (!eligibility.eligible) throw new HttpError(422, 'After this correction you would not be eligible', eligibility.reasons);
+  const formMissing = formGaps(app.exam, app);
+  if (formMissing.length) throw new HttpError(400, formMissing[0], formMissing);
+  const fee = eligibility.fee + (app.lateFee || 0);
+  if (app.feeStatus === 'paid' && fee > app.feeAmount) throw new HttpError(400, `This correction raises the fee from Rs. ${app.feeAmount} to Rs. ${fee}; contact the helpdesk`);
+  if (app.feeStatus !== 'paid') {
+    app.set({ feeAmount: eligibility.fee > 0 ? fee : 0, feeStatus: eligibility.fee > 0 ? 'pending' : 'not_required', challanNo: eligibility.fee > 0 ? `CH${app.applicationNo}` : undefined });
+    if (!eligibility.fee) app.lateFee = 0;
+  }
+  app.set({ eligibility, category: profile.personal?.category, snapshot: { ...buildSnapshot(req.user, profile), questions: questionSnapshot(app.exam) }, corrections: (app.corrections || 0) + 1, correctedAt: new Date() });
+  await app.save();
+  await notify(req.user, {
+    subject: `Application corrected – ${app.exam.advtNo}`,
+    text: `Dear ${req.user.name},\n\nYour application ${app.applicationNo} (Confirmation No. ${app.confirmationNo}) was corrected on ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}. Print the updated application form.\n\n${env.orgName}`,
+    sms: `Application ${app.applicationNo} corrected. Print the updated form. ${env.orgName}`,
+  });
+  res.json({ application: app });
+});
+
+r.post('/:id/withdraw', async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().min(3).max(300) }).parse(req.body || {});
+  const app = await ownApplication(req);
+  if (!['confirmed', 'verified'].includes(app.status)) throw new HttpError(400, 'Only confirmed applications can be withdrawn');
+  if (app.exam.callLetterReleased) throw new HttpError(400, 'Call letters are released; candidature can no longer be withdrawn');
+  if (app.exam.examDate && new Date() > app.exam.examDate) throw new HttpError(400, 'The exam date is over');
+  app.set({ status: 'withdrawn', withdrawnAt: new Date(), withdrawReason: reason, rollNo: undefined, examCenter: undefined, examCenterAddress: undefined });
+  await app.save();
+  await Payment.updateMany({ application: app._id, status: 'created' }, { $set: { status: 'failed', error: 'Application withdrawn' } });
+  await notify(req.user, {
+    subject: `Candidature withdrawn – ${app.exam.advtNo}`,
+    text: `Dear ${req.user.name},\n\nYour application ${app.applicationNo} for ${app.exam.title} is withdrawn. ${app.feeStatus === 'paid' ? 'Fees paid are not refunded on withdrawal unless the advertisement says so.' : ''}\n\n${env.orgName}`,
+    sms: `Application ${app.applicationNo} withdrawn. ${env.orgName}`,
+  });
+  res.json({ application: app });
+});
+
+// Exam consent: the candidate confirms they will appear (and may change the exam medium) before consentEnd.
+r.post('/:id/consent', async (req, res) => {
+  const body = z.object({ given: z.boolean(), medium: z.string().trim().max(40).optional() }).parse(req.body || {});
+  const app = await ownApplication(req);
+  if (!app.exam.consentRequired) throw new HttpError(400, 'This exam does not ask for consent');
+  if (!['confirmed', 'verified'].includes(app.status)) throw new HttpError(400, 'Only confirmed applications can give consent');
+  if (app.feeStatus === 'pending') throw new HttpError(400, 'Pay the fee before giving consent');
+  const until = endOfDay(app.exam.consentEnd);
+  if (until && new Date() > until) throw new HttpError(400, 'The last date for exam consent is over');
+  if (app.rollNo) throw new HttpError(400, 'Roll number is already assigned; consent can no longer change');
+  if (body.medium !== undefined) app.set(cleanForm(app.exam, { medium: body.medium }));
+  app.consent = { given: body.given, at: new Date() };
+  await app.save();
   res.json({ application: app });
 });
 
@@ -115,6 +193,7 @@ r.post('/:id/payment/order', async (req, res) => {
   const body = z.object({ provider: z.enum(['razorpay', 'payu', 'ccavenue', 'demo']).optional() }).parse(req.body || {});
   const app = await ownApplication(req);
   assertPayable(app);
+  await applyLateFee(app);
   const payment = await createOrder(app, body.provider);
   res.status(201).json({
     provider: payment.provider,
@@ -142,7 +221,12 @@ r.post('/:id/payment/verify', async (req, res) => {
   const body = z.object({ orderId: z.string().min(1), paymentId: z.string().trim().max(80).optional(), signature: z.string().max(200).optional() }).parse(req.body);
   const payment = await Payment.findOne({ orderId: body.orderId, application: app._id });
   if (!payment) throw new HttpError(404, 'Payment order not found');
-  if (payment.status === 'paid') return res.json({ application: await completePayment(payment, payment.paymentId!) });
+  const settle = async (paymentId: string) => {
+    const done = await completePayment(payment, paymentId);
+    if (done?.feeStatus === 'pending') throw new HttpError(409, 'This payment was for an earlier fee amount, so the fee is still due. The accounts section will refund or adjust it; contact the helpdesk.');
+    res.json({ application: done });
+  };
+  if (payment.status === 'paid') return settle(payment.paymentId!);
   assertPayable(app);
   if (payment.provider === 'razorpay') {
     if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature ?? '')) {
@@ -150,10 +234,10 @@ r.post('/:id/payment/verify', async (req, res) => {
       await payment.save();
       throw new HttpError(400, 'Payment verification failed');
     }
-    return res.json({ application: await completePayment(payment, body.paymentId) });
+    return settle(body.paymentId);
   }
   if (!env.demoMode) throw new HttpError(400, 'Demo payments are disabled');
-  res.json({ application: await completePayment(payment, `DEMO${Date.now().toString(36).toUpperCase()}`) });
+  await settle(`DEMO${Date.now().toString(36).toUpperCase()}`);
 });
 
 r.get('/:id/call-letter', async (req, res) => {
@@ -168,6 +252,7 @@ r.get('/:id/pdf/:kind', async (req, res) => {
   if (!isPdfKind(kind)) throw new HttpError(400, 'Unknown document');
   const why = pdfAvailable(kind, app);
   if (why) throw new HttpError(400, why);
+  if (kind === 'challan') await applyLateFee(app);
   const payment = kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
   const pdf = await renderPdf(kind, app, { payment });
   res.type('application/pdf').attachment(pdfFileName(kind, app)).send(pdf);

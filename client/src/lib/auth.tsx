@@ -6,7 +6,7 @@ interface AuthValue {
   user: User | null;
   setUser: Dispatch<SetStateAction<User | null>>;
   loading: boolean;
-  login: (login: string, password: string) => Promise<User>;
+  login: (login: string, password: string, extra?: Record<string, string>) => Promise<User>;
   logout: () => void;
   startSession: (data: AuthResponse) => User;
 }
@@ -32,7 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data.user;
   }, []);
 
-  const login = useCallback(async (login: string, password: string) => startSession((await api.post<AuthResponse>('/auth/login', { login, password })).data), [startSession]);
+  const login = useCallback(async (login: string, password: string, extra?: Record<string, string>) => startSession((await api.post<AuthResponse>('/auth/login', { login, password, ...extra })).data), [startSession]);
 
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);

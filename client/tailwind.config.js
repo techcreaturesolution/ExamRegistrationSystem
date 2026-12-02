@@ -6,7 +6,7 @@ export default {
       colors: {
         brand: { 50: '#eef6ff', 100: '#d9eaff', 500: '#2563eb', 600: '#1d4ed8', 700: '#1e40af', 900: '#0f1f45' },
       },
-      fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+      fontFamily: { sans: ['Inter', 'Noto Sans Gujarati', 'system-ui', 'sans-serif'] },
     },
   },
   plugins: [],

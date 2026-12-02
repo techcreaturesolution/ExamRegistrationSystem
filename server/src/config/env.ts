@@ -75,6 +75,7 @@ export const env = {
   },
   // Public base URL of the API (gateway return URLs). Defaults to PUBLIC_URL, which proxies /api in dev and production.
   apiPublicUrl: (process.env.API_PUBLIC_URL || process.env.PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, ''),
+  captcha: { enabled: bool(process.env.CAPTCHA_ENABLED, (process.env.NODE_ENV || 'development') !== 'test') },
   // Demo payments/OTP codes are shown on screen when no provider keys are set (never in production).
   demoMode: (process.env.NODE_ENV || 'development') !== 'production' && bool(process.env.DEMO_MODE, true),
 };

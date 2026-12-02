@@ -17,6 +17,7 @@ export const STATUS: Record<string, { label: string; cls: string }> = {
   confirmed: { label: 'Confirmed', cls: 'bg-sky-100 text-sky-800' },
   verified: { label: 'Verified', cls: 'bg-emerald-100 text-emerald-800' },
   rejected: { label: 'Rejected', cls: 'bg-rose-100 text-rose-800' },
+  withdrawn: { label: 'Withdrawn', cls: 'bg-slate-200 text-slate-700' },
   pending: { label: 'Fee pending', cls: 'bg-amber-100 text-amber-800' },
   paid: { label: 'Fee paid', cls: 'bg-emerald-100 text-emerald-800' },
   not_required: { label: 'No fee', cls: 'bg-slate-100 text-slate-700' },

@@ -81,12 +81,14 @@ function YesNo({ value, onChange }: { value?: boolean | null; onChange: (v: bool
 
 function PersonalTab({ data, setData }: TabProps) {
   const { setUser, user } = useAuth();
-  const [f, setF] = useState<Form>(() => ({ ...data.profile.personal, dob: isoDate(data.profile.personal.dob), casteCertificateDate: isoDate(data.profile.personal.casteCertificateDate) }));
+  const [f, setF] = useState<Form>(() => ({ ...data.profile.personal, dob: isoDate(data.profile.personal.dob), casteCertificateDate: isoDate(data.profile.personal.casteCertificateDate), nclCertificateDate: isoDate(data.profile.personal.nclCertificateDate) }));
+  const [aadhaar, setAadhaar] = useState('');
   const [st, save] = useSave(setData);
   const set = (k: string) => (v: unknown) => setF((x) => ({ ...x, [k]: (v as ChangeEvent<HTMLInputElement>)?.target ? (v as ChangeEvent<HTMLInputElement>).target.value : v }));
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const ok = await save(() => api.put('/profile/personal', f));
+    const ok = await save(() => api.put('/profile/personal', { ...f, aadhaar: aadhaar.replace(/\s/g, '') || undefined }));
+    if (ok) setAadhaar('');
     if (ok && user) setUser({ ...user, name: [f.firstName, f.middleName, f.surname].filter(Boolean).join(' '), dob: f.dob });
   }
   return (
@@ -134,6 +136,16 @@ function PersonalTab({ data, setData }: TabProps) {
             </Field>
           </>
         )}
+        {f.category === 'SEBC' && (
+          <>
+            <Field label="Non-creamy layer certificate no." hint="Gujarat SEBC candidates: certificate issued by the Mamlatdar / competent authority">
+              <input className="input" value={f.nclCertificateNo || ''} onChange={set('nclCertificateNo')} />
+            </Field>
+            <Field label="Non-creamy layer certificate date">
+              <input className="input" type="date" value={f.nclCertificateDate || ''} onChange={set('nclCertificateDate')} />
+            </Field>
+          </>
+        )}
       </div>
       <div className="grid gap-4 md:grid-cols-3">
         <Field label="Person with disability (PwD)?">
@@ -159,6 +171,27 @@ function PersonalTab({ data, setData }: TabProps) {
         <Field label="Ex-serviceman?">
           <YesNo value={f.isExServiceman} onChange={set('isExServiceman')} />
         </Field>
+        {f.gender === 'female' && (
+          <Field label="Widow?">
+            <YesNo value={f.isWidow} onChange={set('isWidow')} />
+          </Field>
+        )}
+        <Field label="Government employee?">
+          <YesNo value={f.isGovtEmployee} onChange={set('isGovtEmployee')} />
+        </Field>
+        {f.isGovtEmployee && (
+          <Field label="Department / office" required>
+            <input className="input" value={f.govtDepartment || ''} onChange={set('govtDepartment')} required />
+          </Field>
+        )}
+        <Field label="Sportsperson?">
+          <YesNo value={f.isSportsperson} onChange={set('isSportsperson')} />
+        </Field>
+        {f.isSportsperson && (
+          <Field label="Highest level played" required>
+            <Select value={f.sportsLevel} onChange={set('sportsLevel')} options={{ district: 'District', state: 'State', national: 'National', international: 'International' }} required />
+          </Field>
+        )}
         <Field label="Domicile of state?">
           <YesNo value={f.isDomicile} onChange={set('isDomicile')} />
         </Field>
@@ -180,6 +213,9 @@ function PersonalTab({ data, setData }: TabProps) {
         </Field>
         <Field label="ID proof number" hint="For Aadhaar, last 4 digits are enough">
           <input className="input" value={f.idProofNumber || ''} onChange={set('idProofNumber')} />
+        </Field>
+        <Field label="Aadhaar number" hint={f.aadhaarLast4 ? `Saved: XXXX XXXX ${f.aadhaarLast4}. Enter again only to change it.` : 'Optional. Only the last 4 digits are stored.'}>
+          <input className="input font-mono" value={aadhaar} onChange={(e) => setAadhaar(e.target.value.replace(/[^\d ]/g, '').slice(0, 14))} inputMode="numeric" placeholder={f.aadhaarLast4 ? `XXXX XXXX ${f.aadhaarLast4}` : '12 digits'} autoComplete="off" />
         </Field>
         <Field label="Alternate mobile">
           <input className="input" value={f.alternateMobile || ''} onChange={set('alternateMobile')} maxLength={10} inputMode="numeric" />

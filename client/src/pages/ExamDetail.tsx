@@ -49,12 +49,16 @@ export default function ExamDetail() {
         </div>
         {exam.description && <p className="whitespace-pre-line text-sm text-slate-700">{exam.description}</p>}
         <div>
-          <Row label="Post">{exam.postName}</Row>
+          <Row label="Post">{exam.posts?.length ? exam.posts.map((p) => `${p.name}${p.vacancies ? ` (${p.vacancies})` : ''}`).join(', ') : exam.postName}</Row>
           <Row label="Total posts">{exam.totalPosts || '—'}</Row>
           <Row label="Online application">
             {fmtDate(exam.applyStart)} to {fmtDate(exam.applyEnd)}
           </Row>
           {exam.feeLastDate && <Row label="Fee last date">{fmtDate(exam.feeLastDate)}</Row>}
+          {exam.lateFee > 0 && exam.lateFeeLastDate && <Row label="Late fee">{`${inr(exam.lateFee)} extra, payable until ${fmtDate(exam.lateFeeLastDate)}`}</Row>}
+          {exam.correctionEnd && <Row label="Corrections allowed until">{fmtDate(exam.correctionEnd)}</Row>}
+          {exam.mediums?.length > 0 && <Row label="Exam medium">{exam.mediums.join(' / ')}</Row>}
+          {exam.consentRequired && <Row label="Exam consent">{`Required${exam.consentEnd ? ` by ${fmtDate(exam.consentEnd)}` : ''}; roll numbers only for candidates who consent`}</Row>}
           {exam.examDate && <Row label="Tentative exam date">{fmtDate(exam.examDate)}</Row>}
           <Row label="Age limit">
             {exam.ageMin}–{exam.ageMax} years as on {fmtDate(exam.ageAsOn || exam.applyEnd)}

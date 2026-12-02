@@ -3,7 +3,21 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Field, Spinner } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { CATEGORY_LABELS, EDU_LABELS, isoDate } from '../../lib/format';
-import type { Exam } from '../../lib/types';
+import type { Exam, ExamPost, QuestionType } from '../../lib/types';
+
+interface QuestionRow {
+  key: string;
+  label: string;
+  type: QuestionType;
+  required: boolean;
+  optionsText: string;
+}
+const QTYPES: [QuestionType, string][] = [
+  ['yesno', 'Yes / No'],
+  ['text', 'Text'],
+  ['number', 'Number'],
+  ['select', 'List'],
+];
 
 const CATS = Object.keys(CATEGORY_LABELS);
 
@@ -32,6 +46,15 @@ interface ExamFormState {
   domicileRequired: boolean;
   examCenters: string[];
   notificationUrl: string;
+  posts: ExamPost[];
+  questions: QuestionRow[];
+  mediums: string[];
+  correctionEnd: string;
+  lateFee: NumIn;
+  lateFeeLastDate: string;
+  certificateValidFrom: string;
+  consentRequired: boolean;
+  consentEnd: string;
   _id?: string;
   __v?: number;
   createdAt?: string;
@@ -57,12 +80,21 @@ const blank: ExamFormState = {
   ageMin: 18,
   ageMax: 35,
   ageAsOn: '',
-  ageRelaxation: { ...Object.fromEntries(CATS.map((c) => [c, 0])), female: 0, pwd: 0, exServiceman: 0 },
+  ageRelaxation: { ...Object.fromEntries(CATS.map((c) => [c, 0])), female: 0, pwd: 0, exServiceman: 0, widow: 0, govtEmployee: 0 },
   minQualification: 'SSC',
   minPercentage: 0,
   domicileRequired: false,
   examCenters: [],
   notificationUrl: '',
+  posts: [],
+  questions: [],
+  mediums: [],
+  correctionEnd: '',
+  lateFee: 0,
+  lateFeeLastDate: '',
+  certificateValidFrom: '',
+  consentRequired: false,
+  consentEnd: '',
 };
 
 export default function ExamForm() {
@@ -70,6 +102,7 @@ export default function ExamForm() {
   const nav = useNavigate();
   const [f, setF] = useState<ExamFormState | null>(id ? null : blank);
   const [centers, setCenters] = useState('');
+  const [mediums, setMediums] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -78,8 +111,9 @@ export default function ExamForm() {
       .get<{ exam: Exam }>(`/admin/exams/${id}`)
       .then((r) => {
         const e = r.data.exam;
-        setF({ ...blank, ...e, applyStart: isoDate(e.applyStart), applyEnd: isoDate(e.applyEnd), feeLastDate: isoDate(e.feeLastDate), examDate: isoDate(e.examDate), ageAsOn: isoDate(e.ageAsOn), fee: { ...blank.fee, ...e.fee }, ageRelaxation: { ...blank.ageRelaxation, ...e.ageRelaxation } });
+        setF({ ...blank, ...e, applyStart: isoDate(e.applyStart), applyEnd: isoDate(e.applyEnd), feeLastDate: isoDate(e.feeLastDate), examDate: isoDate(e.examDate), ageAsOn: isoDate(e.ageAsOn), correctionEnd: isoDate(e.correctionEnd), lateFeeLastDate: isoDate(e.lateFeeLastDate), certificateValidFrom: isoDate(e.certificateValidFrom), consentEnd: isoDate(e.consentEnd), questions: (e.questions || []).map((q) => ({ key: q.key, label: q.label, type: q.type, required: q.required, optionsText: (q.options || []).join(', ') })), fee: { ...blank.fee, ...e.fee }, ageRelaxation: { ...blank.ageRelaxation, ...e.ageRelaxation } });
         setCenters((e.examCenters || []).join(', '));
+        setMediums((e.mediums || []).join(', '));
       })
       .catch((e) => setError(errorMessage(e)));
   }, [id]);
@@ -93,7 +127,10 @@ export default function ExamForm() {
     const { _id, __v, createdAt, updatedAt, status, callLetterReleased, ...rest } = f;
     void [_id, __v, createdAt, updatedAt, status, callLetterReleased];
     // Application window: start of start day to end of last day.
-    const body = { ...rest, applyStart: `${f.applyStart}T00:00:00`, applyEnd: `${f.applyEnd}T23:59:59`, examCenters: centers.split(',').map((s) => s.trim()).filter(Boolean) };
+    const body = { ...rest, applyStart: `${f.applyStart}T00:00:00`, applyEnd: `${f.applyEnd}T23:59:59`, examCenters: centers.split(',').map((s) => s.trim()).filter(Boolean),
+      mediums: mediums.split(',').map((s) => s.trim()).filter(Boolean),
+      questions: f.questions.map(({ optionsText, ...q }) => ({ ...q, options: q.type === 'select' ? optionsText.split(',').map((s) => s.trim()).filter(Boolean) : [] })),
+    };
     try {
       if (id) await api.put(`/admin/exams/${id}`, body);
       else await api.post('/admin/exams', body);
@@ -197,13 +234,96 @@ export default function ExamForm() {
         <div>
           <div className="h2 mb-2">Upper age relaxation (years)</div>
           <div className="grid grid-cols-4 gap-2">
-            {[...CATS, 'female', 'pwd', 'exServiceman'].map((c) => (
-              <Field key={c} label={c === 'exServiceman' ? 'Ex-SM' : c}>
+            {[...CATS, 'female', 'pwd', 'exServiceman', 'widow', 'govtEmployee'].map((c) => (
+              <Field key={c} label={({ exServiceman: 'Ex-SM', widow: 'Widow', govtEmployee: 'Govt. emp.' } as Record<string, string>)[c] || c}>
                 <input className="input" type="number" min={0} value={f.ageRelaxation[c]} onChange={(e) => setF({ ...f, ageRelaxation: { ...f.ageRelaxation, [c]: e.target.value } })} />
               </Field>
             ))}
           </div>
         </div>
+      </div>
+      <div>
+        <div className="h2 mb-1">Dates, late fee and consent</div>
+        <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Corrections allowed until" hint="Confirmed applications can be corrected until this date; defaults to the last date to apply">
+            <input className="input" type="date" value={f.correctionEnd} onChange={set('correctionEnd')} />
+          </Field>
+          <Field label="Late fee (₹)" hint="Added when the fee is paid after the fee last date">
+            <input className="input" type="number" min={0} value={f.lateFee} onChange={set('lateFee')} />
+          </Field>
+          <Field label="Late fee last date">
+            <input className="input" type="date" value={f.lateFeeLastDate} onChange={set('lateFeeLastDate')} />
+          </Field>
+          <Field label="Certificates valid from" hint="SC/ST/SEBC/EWS and SEBC non-creamy-layer certificates must be issued on or after this date">
+            <input className="input" type="date" value={f.certificateValidFrom} onChange={set('certificateValidFrom')} />
+          </Field>
+          <Field label="Exam mediums" hint="Comma separated, e.g. Gujarati, English">
+            <input className="input" value={mediums} onChange={(e) => setMediums(e.target.value)} />
+          </Field>
+          <div>
+            <label className="flex items-center gap-2 pt-6 text-sm">
+              <input type="checkbox" checked={f.consentRequired} onChange={set('consentRequired')} /> Candidates must give exam consent
+            </label>
+            {f.consentRequired && (
+              <Field label="Consent last date" hint="Roll numbers go only to candidates who consented">
+                <input className="input" type="date" value={f.consentEnd} onChange={set('consentEnd')} />
+              </Field>
+            )}
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="mb-1 flex items-center justify-between">
+          <div className="h2">Posts in this advertisement</div>
+          <button type="button" className="btn-secondary" onClick={() => setF({ ...f, posts: [...f.posts, { code: '', name: '', vacancies: 0 }] })}>
+            Add post
+          </button>
+        </div>
+        <p className="mb-2 text-xs text-slate-500">Add posts only when candidates must choose one. With a single post or none, the post name above is used.</p>
+        {f.posts.map((p, i) => {
+          const upd = (patch: Partial<ExamPost>) => setF({ ...f, posts: f.posts.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+          return (
+            <div key={i} className="mb-2 grid gap-2 md:grid-cols-[8rem_1fr_8rem_auto]">
+              <input className="input" placeholder="Code" aria-label={`Post ${i + 1} code`} value={p.code} onChange={(e) => upd({ code: e.target.value })} required />
+              <input className="input" placeholder="Post name" aria-label={`Post ${i + 1} name`} value={p.name} onChange={(e) => upd({ name: e.target.value })} required />
+              <input className="input" type="number" min={0} placeholder="Vacancies" aria-label={`Post ${i + 1} vacancies`} value={p.vacancies} onChange={(e) => upd({ vacancies: Number(e.target.value) })} />
+              <button type="button" className="btn-secondary" onClick={() => setF({ ...f, posts: f.posts.filter((_, j) => j !== i) })}>
+                Remove
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <div className="h2">Extra questions on the application form</div>
+          <button type="button" className="btn-secondary" onClick={() => setF({ ...f, questions: [...f.questions, { key: '', label: '', type: 'yesno', required: true, optionsText: '' }] })}>
+            Add question
+          </button>
+        </div>
+        {f.questions.map((q, i) => {
+          const upd = (patch: Partial<QuestionRow>) => setF({ ...f, questions: f.questions.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+          return (
+            <div key={i} className="mb-2 grid gap-2 rounded border border-slate-200 p-2 md:grid-cols-[9rem_1fr_8rem_auto_auto]">
+              <input className="input" placeholder="key, e.g. ncc_c" aria-label={`Question ${i + 1} key`} value={q.key} onChange={(e) => upd({ key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })} required />
+              <input className="input" placeholder="Question shown to candidates" aria-label={`Question ${i + 1} text`} value={q.label} onChange={(e) => upd({ label: e.target.value })} required />
+              <select className="input" aria-label={`Question ${i + 1} type`} value={q.type} onChange={(e) => upd({ type: e.target.value as QuestionType })}>
+                {QTYPES.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-1 text-sm">
+                <input type="checkbox" checked={q.required} onChange={(e) => upd({ required: e.target.checked })} /> Required
+              </label>
+              <button type="button" className="btn-secondary" onClick={() => setF({ ...f, questions: f.questions.filter((_, j) => j !== i) })}>
+                Remove
+              </button>
+              {q.type === 'select' && <input className="input md:col-span-5" placeholder="Options, comma separated" aria-label={`Question ${i + 1} options`} value={q.optionsText} onChange={(e) => upd({ optionsText: e.target.value })} required />}
+            </div>
+          );
+        })}
       </div>
       <div className="flex gap-2">
         <button className="btn-primary" disabled={busy}>
