@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { useMeta } from '../lib/meta';
 
@@ -15,14 +15,24 @@ export function Captcha({ value, onChange, reloadKey = 0 }: { value: CaptchaValu
   const t = useT();
   const [image, setImage] = useState('');
   const [reload, setReload] = useState(0);
+  const [failed, setFailed] = useState('');
   useEffect(() => {
     if (!meta?.captchaEnabled) return;
     let alive = true;
-    api.get<{ id: string; image: string }>('/public/captcha').then((r) => {
-      if (!alive) return;
-      setImage(r.data.image);
-      onChange({ captchaId: r.data.id, captcha: '' });
-    });
+    api
+      .get<{ id: string; image: string }>('/public/captcha')
+      .then((r) => {
+        if (!alive) return;
+        setFailed('');
+        setImage(r.data.image);
+        onChange({ captchaId: r.data.id, captcha: '' });
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setImage('');
+        setFailed(errorMessage(err));
+        onChange({ captchaId: '', captcha: '' });
+      });
     return () => {
       alive = false;
     };
@@ -41,6 +51,11 @@ export function Captcha({ value, onChange, reloadKey = 0 }: { value: CaptchaValu
           {t('New code')}
         </button>
       </div>
+      {failed && (
+        <p className="mt-1 text-sm text-rose-600" role="alert">
+          {t('Could not load the security code. Wait a minute and click New code.')} ({t(failed)})
+        </p>
+      )}
       <input className="input mt-2 uppercase" value={value.captcha} onChange={(e) => onChange({ ...value, captcha: e.target.value })} placeholder={t('Type the characters shown')} maxLength={6} autoComplete="off" required aria-label={t('Security code')} />
     </div>
   );

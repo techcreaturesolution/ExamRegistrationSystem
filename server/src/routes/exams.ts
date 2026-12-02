@@ -40,7 +40,9 @@ r.get('/exams/:id', async (req, res) => {
 // Public status check like OJAS "Print / status": application or confirmation number + date of birth.
 const lookupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: env.nodeEnv === 'test' ? 10000 : 30, standardHeaders: true, legacyHeaders: false });
 
-r.get('/captcha', lookupLimiter, async (_req, res) => {
+const captchaLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: env.nodeEnv === 'test' ? 10000 : 200, standardHeaders: true, legacyHeaders: false });
+
+r.get('/captcha', captchaLimiter, async (_req, res) => {
   const { id, svg } = await issueCaptcha();
   res.set('Cache-Control', 'no-store').json({ id, image: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
 });

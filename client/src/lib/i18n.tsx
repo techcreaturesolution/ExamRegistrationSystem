@@ -4,6 +4,7 @@ export type Lang = 'en' | 'gu';
 
 // English text is the key; missing entries fall back to English.
 const GU: Record<string, string> = {
+  'Could not load the security code. Wait a minute and click New code.': 'સુરક્ષા કોડ લોડ થઈ શક્યો નથી. થોડી વાર રાહ જુઓ અને નવો કોડ પર ક્લિક કરો.',
   'The security code is wrong or expired. Enter the new code shown.': 'સુરક્ષા કોડ ખોટો છે અથવા સમય પૂરો થયો છે. બતાવેલ નવો કોડ દાખલ કરો.',
   'Invalid login or password': 'લોગિન અથવા પાસવર્ડ ખોટો છે',
   'Account is disabled': 'ખાતું બંધ કરેલ છે',
