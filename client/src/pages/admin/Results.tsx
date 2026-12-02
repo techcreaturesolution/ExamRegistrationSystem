@@ -51,7 +51,7 @@ export default function Results() {
   const [upload, setUpload] = useState<{
     saved: number;
     valid: number;
-    errors: { line: number; error: string }[];
+    errors: string[];
     errorCount: number;
   } | null>(null);
   const [decide, setDecide] = useState({
@@ -683,9 +683,7 @@ export default function Results() {
             {upload.errors.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-xs">
                 {upload.errors.slice(0, 20).map((x) => (
-                  <li key={x.line}>
-                    Line {x.line}: {x.error}
-                  </li>
+                  <li key={x}>{x}</li>
                 ))}
               </ul>
             )}
