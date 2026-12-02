@@ -357,8 +357,11 @@ export default function Results() {
           <button
             className="btn-secondary btn-sm"
             disabled={busy || locked || !d.results.ranked}
-            onClick={() =>
-              act(async () => {
+            onClick={async () => {
+              // Not act(): its reload would overwrite the suggested values before they are saved.
+              setError("");
+              setMsg("");
+              try {
                 const r = await api.get(
                   `/admin/exams/${id}/cutoff-suggestion?ratio=${ratio}`,
                 );
@@ -373,8 +376,13 @@ export default function Results() {
                     ]),
                   ),
                 }));
-              }, "Suggested cut-offs filled in. Review and save, then compute again.")
-            }
+                setMsg(
+                  "Suggested cut-offs filled in. Review and save, then compute again.",
+                );
+              } catch (e) {
+                setError(errorMessage(e));
+              }
+            }}
           >
             Suggest
           </button>
