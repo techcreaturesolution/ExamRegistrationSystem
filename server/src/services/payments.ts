@@ -1,6 +1,7 @@
 import type { Types } from 'mongoose';
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
+import { AnswerKey } from '../models/AnswerKey.js';
 import { Application, type ApplicationDoc } from '../models/Application.js';
 import type { ExamDoc } from '../models/Exam.js';
 import { Objection } from '../models/Objection.js';
@@ -131,6 +132,15 @@ export async function completePayment(payment: PaymentDoc, paymentId: string) {
     await payment.save();
   }
   if (payment.purpose === 'objection') {
+    // Paid after the final key: these objections can no longer be decided, so flag the money for a refund instead.
+    const exam = (await Objection.findOne({ _id: { $in: payment.objections } }).select('exam').lean())?.exam;
+    if (exam && (await AnswerKey.exists({ exam, stage: 'final', publishedAt: { $exists: true } }))) {
+      if (!payment.error) {
+        payment.error = 'Objection fee received after the final answer key was published; to be refunded by the accounts section';
+        await payment.save();
+      }
+      return Application.findById(payment.application).populate<{ exam: ExamDoc }>('exam');
+    }
     await Objection.updateMany({ _id: { $in: payment.objections }, feeStatus: 'pending' }, { feeStatus: 'paid', paymentRef: payment.paymentId, paidAt: payment.paidAt });
     return Application.findById(payment.application).populate<{ exam: ExamDoc }>('exam');
   }
