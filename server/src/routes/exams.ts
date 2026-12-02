@@ -45,7 +45,7 @@ r.get('/captcha', lookupLimiter, async (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ id, image: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
 });
 
-const mask = (v?: string | null) => (!v ? '' : v.includes('@') ? v.replace(/^(.{2}).*(@.*)$/, '$1***$2') : v.replace(/^(.*)(\d{3})$/, (_m, a: string, b: string) => '*'.repeat(a.length) + b));
+const mask = (v?: string | null) => (!v ? '' : v.includes('@') ? `${v[0]}***${v.slice(v.lastIndexOf('@'))}` : v.replace(/^(.*)(\d{3})$/, (_m, a: string, b: string) => '*'.repeat(a.length) + b));
 const sameDay = (a?: Date | null, b?: Date) => Boolean(a && b && a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10));
 
 // Lost registration (OTR), confirmation or roll number: sent to the registered mobile and email.
