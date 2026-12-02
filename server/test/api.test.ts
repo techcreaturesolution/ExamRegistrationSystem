@@ -507,12 +507,20 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
   const after = (await call(tok, 'GET', `/applications/${id}`)).data.application;
   assert.equal(after.feeAmount, 400, 'late fee added once');
   assert.equal(after.lateFee, 100);
+  // An order for the pre-late-fee amount does not settle the new fee
+  const { Payment } = await import('../src/models/Payment.js');
+  const { completePayment } = await import('../src/services/payments.js');
+  const stale = await Payment.create({ application: id, user: after.user?._id ?? after.user, provider: 'demo', orderId: 'demo_stale', amount: 300 });
+  await completePayment(stale, 'pay_stale');
+  assert.equal((await call(tok, 'GET', `/applications/${id}`)).data.application.feeStatus, 'pending');
+  assert.match((await Payment.findById(stale._id))?.error || '', /differs/);
   await Exam.updateOne({ _id: exam._id }, { lateFeeLastDate: new Date(Date.now() - day) });
   assert.equal((await call(tok, 'POST', `/applications/${id}/payment/order`, { provider: 'demo' })).status, 400, 'late window closed');
   await Exam.updateOne({ _id: exam._id }, { lateFeeLastDate: new Date(Date.now() + 20 * day) });
 
   assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/fee`, { paid: true, paymentRef: 'BANK1' })).status, 200);
-  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'verified' })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'verified', corrections: 0 })).status, 409, 'corrected after the reviewer opened it');
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'verified', corrections: 1 })).status, 200);
   const noConsent = await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, {});
   assert.equal(noConsent.data.assigned, 0, JSON.stringify(noConsent.data));
   const consent = await call(tok, 'POST', `/applications/${id}/consent`, { given: true, medium: 'English' });
@@ -537,4 +545,5 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
   assert.equal(wd.data.application.rollNo, undefined);
   assert.equal((await call(tok, 'GET', `/applications/${id}/pdf/call-letter`)).status, 400);
   assert.equal((await call(tok, 'POST', `/applications/${id}/correct`, {})).status, 400);
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${id}/review`, { decision: 'confirmed' })).status, 400, 'withdrawal is final');
 });
