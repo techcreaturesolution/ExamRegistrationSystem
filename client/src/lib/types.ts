@@ -87,6 +87,17 @@ export interface Exam {
   examTime?: string;
   reportingTime?: string;
   gateCloseTime?: string;
+  questionCount?: number;
+  marksPerQuestion?: number;
+  negativeMarks?: number;
+  objectionStart?: ISODate;
+  objectionEnd?: ISODate;
+  objectionFee?: number;
+  normalisation?: 'none' | 'zscore';
+  cutoffs?: Partial<Record<Category, number>>;
+  vacancies?: Partial<Record<Category, number>>;
+  resultPublished?: boolean;
+  resultPublishedAt?: ISODate;
   status: 'draft' | 'published' | 'closed';
   callLetterReleased: boolean;
   isOpen?: boolean;
@@ -442,4 +453,44 @@ export interface AuditEntry {
   changes?: unknown;
   ip?: string;
   createdAt: ISODate;
+}
+
+export interface Objection {
+  _id: Id;
+  questionNo: number;
+  keyAnswer: string;
+  claimed: string;
+  reason: string;
+  fee: number;
+  feeStatus: 'not_required' | 'pending' | 'paid' | 'refunded';
+  status: 'pending' | 'accepted' | 'rejected';
+  response?: string;
+  application?: { applicationNo: string; rollNo?: string };
+  createdAt?: ISODate;
+}
+
+export interface ResultCard {
+  _id?: Id;
+  rollNo: string;
+  name: string;
+  category?: Category;
+  shift?: string;
+  absent: boolean;
+  correct?: number;
+  wrong?: number;
+  blank?: number;
+  raw?: number;
+  normalised?: number;
+  score?: number;
+  rank?: number;
+  categoryRank?: number;
+  qualified: boolean;
+  cutoff?: number;
+}
+
+export interface ResultsInfo {
+  keys: Partial<Record<'provisional' | 'final', { publishedAt: ISODate; questions: number }>>;
+  objection: { open: boolean; start?: ISODate; end?: ISODate; fee: number };
+  objections: Objection[];
+  result: ResultCard | null;
 }

@@ -16,6 +16,7 @@ export default function Layout() {
     ? [
         ['/', 'Advertisements'],
         ['/status', 'Application Status'],
+        ['/results', 'Results'],
         ['/recover', 'Find my number'],
         ['/register', 'New Registration'],
         ['/login', 'Login'],
@@ -36,6 +37,7 @@ export default function Layout() {
           ['/profile', 'My Profile'],
           ['/', 'Advertisements'],
           ['/applications', 'My Applications'],
+          ['/results', 'Results'],
         ];
   return (
     <div className="flex min-h-screen flex-col">
