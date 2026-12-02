@@ -48,6 +48,8 @@ r.patch('/staff/:id', requirePerm('staff'), async (req, res) => {
   if (body.password) {
     await user.setPassword(body.password);
     user.passwordChangedAt = new Date();
+    user.failedLogins = 0;
+    user.lockedUntil = undefined;
   }
   await user.save();
   const changes = diff(before, { staffRole: user.staff(), status: user.status }, ['staffRole', 'status']);
