@@ -108,6 +108,7 @@ r.post('/exams/:id/answer-key/:stage/publish', perm, async (req, res) => {
   if (stage === 'final') {
     if (!(await AnswerKey.exists({ exam: exam._id, stage: 'provisional', publishedAt: { $exists: true } }))) throw new HttpError(400, 'Publish the provisional key and take objections first');
     if (objectionWindow(exam)) throw new HttpError(400, 'The objection window is still open');
+    if (exam.objectionEnd && new Date() <= exam.objectionEnd) throw new HttpError(400, 'The objection window has not closed yet');
     const open = await Objection.countDocuments({ exam: exam._id, status: 'pending', feeStatus: { $in: ['paid', 'not_required'] } });
     if (open) throw new HttpError(400, `${open} objection(s) are still undecided`);
   }
