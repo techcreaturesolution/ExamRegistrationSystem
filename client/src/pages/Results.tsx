@@ -59,14 +59,14 @@ export default function Results() {
         <h1 className="h1">{t("Answer keys and results")}</h1>
         <Alert>{error && t(error)}</Alert>
         {!exams ? null : exams.length === 0 ? (
-          <Empty>No answer key or result has been published yet.</Empty>
+          <Empty>{t("No answer key or result has been published yet.")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Advertisement</th>
-                <th>Exam date</th>
-                <th>Downloads</th>
+                <th>{t("Advertisement")}</th>
+                <th>{t("Exam date")}</th>
+                <th>{t("Downloads")}</th>
               </tr>
             </thead>
             <tbody>
@@ -90,7 +90,8 @@ export default function Results() {
                               )
                             }
                           >
-                            ⬇ {s === "final" ? "Final key" : "Provisional key"}
+                            ⬇{" "}
+                            {t(s === "final" ? "Final key" : "Provisional key")}
                           </button>
                         ),
                     )}
@@ -104,7 +105,7 @@ export default function Results() {
                           )
                         }
                       >
-                        ⬇ Merit list
+                        ⬇ {t("Merit list")}
                       </button>
                     )}
                   </td>
@@ -124,7 +125,7 @@ export default function Results() {
               onChange={(e) => setF({ ...f, examId: e.target.value })}
               required
             >
-              <option value="">Select</option>
+              <option value="">{t("Select")}</option>
               {published.map((x) => (
                 <option key={x._id} value={x._id}>
                   {x.advtNo} – {x.title}
