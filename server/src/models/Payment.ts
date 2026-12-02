@@ -5,6 +5,9 @@ const { ObjectId } = mongoose.Schema.Types;
 const paymentSchema = new mongoose.Schema(
   {
     application: { type: ObjectId, ref: 'Application', required: true, index: true },
+    // 'fee' settles the application fee; 'objection' settles the listed answer-key objections.
+    purpose: { type: String, enum: ['fee', 'objection'], default: 'fee' },
+    objections: [{ type: ObjectId, ref: 'Objection' }],
     user: { type: ObjectId, ref: 'User', required: true },
     provider: { type: String, enum: ['razorpay', 'payu', 'ccavenue', 'demo'], required: true },
     orderId: { type: String, required: true, unique: true },

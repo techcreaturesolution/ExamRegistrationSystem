@@ -98,6 +98,11 @@ export default function Exams() {
                       <Link className="btn-secondary btn-sm" to={`/admin/exams/${e._id}/seating`}>
                         Seating
                       </Link>
+                      {can('exams') && (
+                        <Link className="btn-secondary btn-sm" to={`/admin/exams/${e._id}/results`}>
+                          Results
+                        </Link>
+                      )}
                       {can('exams') && e.status !== 'published' && (
                         <button className="btn-success btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { status: 'published' }), 'Published')}>
                           Publish

@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import mongoose from 'mongoose';
+import mongoose, { type Types } from 'mongoose';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { Exam, type ExamDoc } from '../models/Exam.js';
@@ -14,6 +14,10 @@ import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf
 import { profileGaps } from '../services/profile.js';
 import { centreChangeOpen, examCentres, noSeat, releaseSeat, reserveSeat, seatFields } from '../services/seats.js';
 import { SeatLoad } from '../models/SeatLoad.js';
+import { AnswerKey } from '../models/AnswerKey.js';
+import { Objection } from '../models/Objection.js';
+import { Result } from '../models/Result.js';
+import { cutoffFor, objectionWindow, parseKey } from '../services/results.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
 
@@ -231,13 +235,17 @@ r.post('/:id/payment/verify', async (req, res) => {
   const body = z.object({ orderId: z.string().min(1), paymentId: z.string().trim().max(80).optional(), signature: z.string().max(200).optional() }).parse(req.body);
   const payment = await Payment.findOne({ orderId: body.orderId, application: app._id });
   if (!payment) throw new HttpError(404, 'Payment order not found');
+  const forObjections = payment.purpose === 'objection';
   const settle = async (paymentId: string) => {
     const done = await completePayment(payment, paymentId);
+    if (forObjections) return res.json({ application: done, objections: await Objection.find({ application: app._id }).sort({ questionNo: 1 }) });
     if (done?.feeStatus === 'pending') throw new HttpError(409, 'This payment was for an earlier fee amount, so the fee is still due. The accounts section will refund or adjust it; contact the helpdesk.');
     res.json({ application: done });
   };
   if (payment.status === 'paid') return settle(payment.paymentId!);
-  assertPayable(app);
+  if (forObjections) {
+    if (!objectionWindow(app.exam)) throw new HttpError(400, 'The objection window is closed');
+  } else assertPayable(app);
   if (payment.provider === 'razorpay') {
     if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature ?? '')) {
       payment.set({ status: 'failed', error: 'Signature verification failed' });
@@ -289,6 +297,84 @@ r.post('/:id/center', async (req, res) => {
   res.json({ application: updated });
 });
 
+/** The candidate's published result with the cut-off that applied, or null. */
+export async function resultCard(app: { _id: Types.ObjectId; exam: Pick<ExamDoc, 'resultPublished' | 'cutoffs'> }) {
+  if (!app.exam?.resultPublished) return null;
+  const r = await Result.findOne({ application: app._id }).select('-responses').lean();
+  return r ? { ...r, cutoff: cutoffFor(app.exam, r.category) } : null;
+}
+
+// Answer keys, objection window, own objections and (once published) the result.
+r.get('/:id/results-info', async (req, res) => {
+  const app = await ownApplication(req);
+  const keys = await AnswerKey.find({ exam: app.exam._id, publishedAt: { $exists: true } }).select('stage publishedAt answers').lean();
+  const e = app.exam;
+  res.json({
+    keys: Object.fromEntries(keys.map((k) => [k.stage, { publishedAt: k.publishedAt, questions: k.answers.length }])),
+    objection: { open: objectionWindow(e) && Boolean(app.rollNo) && keys.some((k) => k.stage === 'provisional') && !keys.some((k) => k.stage === 'final'), start: e.objectionStart, end: e.objectionEnd, fee: e.objectionFee || 0 },
+    objections: await Objection.find({ application: app._id }).sort({ questionNo: 1 }),
+    result: await resultCard(app),
+  });
+});
+
+async function objectionGuard(app: Awaited<ReturnType<typeof ownApplication>>) {
+  if (app.status !== 'verified' || !app.rollNo) throw new HttpError(400, 'Only candidates with a roll number can raise objections');
+  if (!objectionWindow(app.exam)) throw new HttpError(400, 'The objection window is closed');
+  const prov = await AnswerKey.findOne({ exam: app.exam._id, stage: 'provisional', publishedAt: { $exists: true } });
+  if (!prov) throw new HttpError(400, 'The provisional answer key is not published');
+  if (await AnswerKey.exists({ exam: app.exam._id, stage: 'final', publishedAt: { $exists: true } })) throw new HttpError(400, 'The final answer key is already published');
+  return prov;
+}
+
+r.post('/:id/objections', async (req, res) => {
+  const app = await ownApplication(req);
+  const prov = await objectionGuard(app);
+  const body = z.object({ items: z.array(z.object({ questionNo: z.coerce.number().int().min(1), claimed: z.string().trim().min(1).max(20), reason: z.string().trim().min(10).max(1000) })).min(1).max(25) }).parse(req.body);
+  const nos = body.items.map((i) => i.questionNo);
+  if (new Set(nos).size !== nos.length) throw new HttpError(400, 'Each question can be objected to only once');
+  for (const i of body.items) {
+    if (i.questionNo > prov.answers.length) throw new HttpError(400, `There is no question ${i.questionNo}`);
+    const [claimed] = parseKey(i.claimed, 1);
+    if (claimed === prov.answers[i.questionNo - 1]) throw new HttpError(400, `Question ${i.questionNo}: your answer is the same as the key`);
+    i.claimed = claimed;
+  }
+  const dup = await Objection.find({ application: app._id, questionNo: { $in: nos } }).select('questionNo').lean();
+  if (dup.length) throw new HttpError(409, `You have already objected to question ${dup.map((d) => d.questionNo).join(', ')}`);
+  const fee = app.exam.objectionFee || 0;
+  const created = await Objection.insertMany(
+    body.items.map((i) => ({ exam: app.exam._id, application: app._id, user: req.user._id, questionNo: i.questionNo, keyAnswer: prov.answers[i.questionNo - 1], claimed: i.claimed, reason: i.reason, fee, feeStatus: fee ? 'pending' : 'not_required' })),
+  );
+  res.status(201).json({ objections: created, due: fee * created.length });
+});
+
+r.delete('/:id/objections/:oid', async (req, res) => {
+  const app = await ownApplication(req);
+  const out = await Objection.deleteOne({ _id: req.params.oid, application: app._id, feeStatus: 'pending' });
+  if (!out.deletedCount) throw new HttpError(400, 'Only unpaid objections can be removed');
+  res.json({ ok: true });
+});
+
+r.post('/:id/objections/pay', async (req, res) => {
+  const body = z.object({ provider: z.enum(['razorpay', 'payu', 'ccavenue', 'demo']).optional() }).parse(req.body || {});
+  const app = await ownApplication(req);
+  await objectionGuard(app);
+  const unpaid = await Objection.find({ application: app._id, feeStatus: 'pending' });
+  if (!unpaid.length) throw new HttpError(400, 'No objection fee is due');
+  const amount = unpaid.reduce((s, o) => s + o.fee, 0);
+  const payment = await createOrder(app, body.provider, { amount, ids: unpaid.map((o) => o._id) });
+  res.status(201).json({
+    provider: payment.provider,
+    keyId: payment.provider === 'razorpay' ? env.razorpay.keyId : undefined,
+    orderId: payment.orderId,
+    amount: Math.round(payment.amount * 100),
+    currency: payment.currency,
+    name: env.orgName,
+    description: `Answer-key objection fee – ${app.exam.advtNo} (${unpaid.length} question${unpaid.length === 1 ? '' : 's'})`,
+    prefill: { name: req.user.name, email: req.user.email, contact: req.user.mobile },
+    redirect: redirectCheckout(payment, { _id: app._id, applicationNo: app.applicationNo, confirmationNo: app.confirmationNo, feeAmount: amount }, req.user),
+  });
+});
+
 r.get('/:id/call-letter', async (req, res) => {
   const app = await ownApplication(req);
   if (app.status !== 'verified' || !app.rollNo || !app.exam.callLetterReleased) throw new HttpError(400, 'Call letter is not available yet');
@@ -299,11 +385,13 @@ r.get('/:id/pdf/:kind', async (req, res) => {
   const app = await ownApplication(req);
   const kind = String(req.params.kind);
   if (!isPdfKind(kind)) throw new HttpError(400, 'Unknown document');
-  const why = pdfAvailable(kind, app);
+  const result = kind === 'result' ? await resultCard(app) : undefined;
+  const target = result ? { ...app.toObject(), result } : app;
+  const why = pdfAvailable(kind, target);
   if (why) throw new HttpError(400, why);
   if (kind === 'challan') await applyLateFee(app);
   const payment = kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
-  const pdf = await renderPdf(kind, app, { payment });
+  const pdf = await renderPdf(kind, target, { payment });
   res.type('application/pdf').attachment(pdfFileName(kind, app)).send(pdf);
 });
 

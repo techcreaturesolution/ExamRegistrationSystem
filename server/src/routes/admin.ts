@@ -10,6 +10,7 @@ import { User, type UserDoc } from '../models/User.js';
 import feeRoutes from './adminFees.js';
 import staffRoutes from './adminStaff.js';
 import centreRoutes from './adminCentres.js';
+import resultRoutes from './adminResults.js';
 import { examCentres, noSeat, preferenceOrder, releaseSeat, reserveSeat, seatFields } from '../services/seats.js';
 import { Center } from '../models/Center.js';
 import { requirePerm } from '../middleware/auth.js';
@@ -24,6 +25,7 @@ const money = z.coerce.number().min(0).default(0);
 r.use(feeRoutes);
 r.use(staffRoutes);
 r.use(centreRoutes);
+r.use(resultRoutes);
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const examSchema = z
