@@ -52,6 +52,11 @@ r.patch('/staff/:id', requirePerm('staff'), async (req, res) => {
     user.lockedUntil = undefined;
   }
   await user.save();
+  // Two concurrent demotions can each see another super admin; undo this one if none is left.
+  if (losingSuper && !(await User.exists({ role: ROLES.ADMIN, status: 'active', $or: [{ staffRole: 'super' }, { staffRole: { $exists: false } }] }))) {
+    await User.updateOne({ _id: user._id }, { staffRole: before.staffRole, status: before.status });
+    throw new HttpError(400, 'At least one active super admin is required');
+  }
   const changes = diff(before, { staffRole: user.staff(), status: user.status }, ['staffRole', 'status']);
   await audit(req, { action: 'staff.update', entity: 'user', entityId: user._id, summary: `${user.email}${body.password ? ' (password reset)' : ''}`, changes });
   res.json({ user: user.toSafe() });

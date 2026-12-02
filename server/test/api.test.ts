@@ -551,6 +551,7 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
 test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   if (skip) return t.skip('MongoDB not available');
   const { env } = await import('../src/config/env.js');
+  const { User } = await import('../src/models/User.js');
   const adm = await login(ADMIN_EMAIL);
   const ver = await login(VERIFIER_EMAIL);
   const acc = await login(ACCOUNTS_EMAIL);
@@ -582,6 +583,14 @@ test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   assert.equal(created.status, 201, JSON.stringify(created.data));
   const staffId = created.data.user.id;
   assert.equal((await call(adm, 'POST', '/admin/staff', { name: 'Dup', email: 'ver2@exam.test', staffRole: 'verifier', password: 'Staff@1234' })).status, 409);
+  // Two super admins demoting each other at once still leave one super admin.
+  const sup2 = (await call(adm, 'POST', '/admin/staff', { name: 'Super Two', email: 'sup2@exam.test', staffRole: 'super', password: 'Super@1234' })).data.user.id;
+  const adminId = (await call(adm, 'GET', '/auth/me')).data.user.id;
+  const adm2 = await login('sup2@exam.test', 'Super@1234');
+  await Promise.all([call(adm, 'PATCH', `/admin/staff/${sup2}`, { staffRole: 'verifier' }), call(adm2, 'PATCH', `/admin/staff/${adminId}`, { staffRole: 'verifier' })]);
+  const supers = (await User.find({ role: 'admin', status: 'active', $or: [{ staffRole: 'super' }, { staffRole: { $exists: false } }] }).lean()).map((u) => String(u._id));
+  assert.ok(supers.length >= 1, 'a super admin remains');
+  if (!supers.includes(adminId)) await call(adm2, 'PATCH', `/admin/staff/${adminId}`, { staffRole: 'super' });
   const self = (await call(adm, 'GET', '/auth/me')).data.user.id;
   assert.equal((await call(adm, 'PATCH', `/admin/staff/${self}`, { staffRole: 'verifier' })).status, 400, 'cannot demote self');
   assert.equal((await call(adm, 'PATCH', `/admin/staff/${staffId}`, { staffRole: 'accounts' })).data.user.staffRole, 'accounts');
