@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { Exam, type ExamDoc } from '../models/Exam.js';
@@ -8,14 +8,14 @@ import { buildSnapshot, newApplicationNo, newConfirmationNo } from '../services/
 import { checkEligibility } from '../services/eligibility.js';
 import { notify } from '../services/notify.js';
 import { assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
-import { pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
+import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { profileGaps } from '../services/profile.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
 
 const r = Router();
 
-async function ownApplication(req) {
+async function ownApplication(req: Request) {
   const app = await Application.findOne({ _id: req.params.id, user: req.user._id }).populate<{ exam: ExamDoc }>('exam');
   if (!app) throw new HttpError(404, 'Application not found');
   return app;
@@ -42,7 +42,7 @@ r.post('/', async (req, res) => {
     exam: exam._id,
     applicationNo: await newApplicationNo(exam),
     preferredCenter: body.preferredCenter,
-    category: profile.personal.category,
+    category: profile.personal?.category,
     feeAmount: eligibility.fee,
     eligibility,
   });
@@ -90,7 +90,7 @@ r.post('/:id/confirm', async (req, res) => {
     status: 'confirmed',
     confirmationNo: await newConfirmationNo(),
     confirmedAt: new Date(),
-    category: profile.personal.category,
+    category: profile.personal?.category,
     eligibility,
     feeAmount: eligibility.fee,
     feeStatus: eligibility.fee > 0 ? 'pending' : 'not_required',
@@ -142,10 +142,10 @@ r.post('/:id/payment/verify', async (req, res) => {
   const body = z.object({ orderId: z.string().min(1), paymentId: z.string().trim().max(80).optional(), signature: z.string().max(200).optional() }).parse(req.body);
   const payment = await Payment.findOne({ orderId: body.orderId, application: app._id });
   if (!payment) throw new HttpError(404, 'Payment order not found');
-  if (payment.status === 'paid') return res.json({ application: await completePayment(payment, payment.paymentId) });
+  if (payment.status === 'paid') return res.json({ application: await completePayment(payment, payment.paymentId!) });
   assertPayable(app);
   if (payment.provider === 'razorpay') {
-    if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature)) {
+    if (!body.paymentId || !checkoutSignatureValid(payment.orderId, body.paymentId, body.signature ?? '')) {
       payment.set({ status: 'failed', error: 'Signature verification failed' });
       await payment.save();
       throw new HttpError(400, 'Payment verification failed');
@@ -164,11 +164,13 @@ r.get('/:id/call-letter', async (req, res) => {
 
 r.get('/:id/pdf/:kind', async (req, res) => {
   const app = await ownApplication(req);
-  const why = pdfAvailable(req.params.kind, app);
+  const kind = String(req.params.kind);
+  if (!isPdfKind(kind)) throw new HttpError(400, 'Unknown document');
+  const why = pdfAvailable(kind, app);
   if (why) throw new HttpError(400, why);
-  const payment = req.params.kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
-  const pdf = await renderPdf(req.params.kind, app, { payment });
-  res.type('application/pdf').attachment(pdfFileName(req.params.kind, app)).send(pdf);
+  const payment = kind === 'receipt' && app.paymentMode === 'online' ? await Payment.findOne({ application: app._id, paymentId: app.paymentRef, status: 'paid' }) : null;
+  const pdf = await renderPdf(kind, app, { payment });
+  res.type('application/pdf').attachment(pdfFileName(kind, app)).send(pdf);
 });
 
 export default r;

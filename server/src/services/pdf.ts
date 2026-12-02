@@ -309,7 +309,7 @@ export const PDF_KINDS = Object.keys(KINDS) as PdfKind[];
 export const isPdfKind = (k: string): k is PdfKind => k in KINDS;
 
 /** Renders one or more applications (bulk call letters) into one PDF buffer. */
-export async function renderPdf(kind: PdfKind, apps: Loose[], extra: { payment?: Loose | null } = {}): Promise<Buffer> {
+export async function renderPdf(kind: PdfKind, apps: Loose | Loose[], extra: { payment?: Loose | null } = {}): Promise<Buffer> {
   const k = KINDS[kind];
   const doc = newDoc(k.title);
   const appsArr = Array.isArray(apps) ? apps : [apps];

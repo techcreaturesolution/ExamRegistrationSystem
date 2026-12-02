@@ -15,7 +15,7 @@ const r = Router();
 const optDate = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.date().optional());
 const money = z.coerce.number().min(0).default(0);
 r.use(feeRoutes);
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const examSchema = z
   .object({
@@ -35,7 +35,7 @@ const examSchema = z
     ageMin: z.coerce.number().int().min(0).max(100).default(18),
     ageMax: z.coerce.number().int().min(0).max(100).default(35),
     ageAsOn: optDate,
-    ageRelaxation: z.object({ ...Object.fromEntries(CATEGORIES.map((c) => [c, money])), female: money, pwd: money, exServiceman: money }).default({}),
+    ageRelaxation: z.object({ ...(Object.fromEntries(CATEGORIES.map((c) => [c, money])) as Record<(typeof CATEGORIES)[number], typeof money>), female: money, pwd: money, exServiceman: money }).prefault({}),
     minQualification: z.enum(EDU_LEVELS).default('SSC'),
     minPercentage: z.coerce.number().min(0).max(100).default(0),
     domicileRequired: z.boolean().default(false),
@@ -133,7 +133,7 @@ r.post('/exams/:id/roll-numbers', async (req, res) => {
   res.json({ assigned: pending.length });
 });
 
-function appFilter(q) {
+function appFilter(q: Record<string, any>) {
   const filter: Record<string, any> = {};
   if (q.exam) filter.exam = q.exam;
   if (q.status && APP_STATUS.includes(q.status)) filter.status = q.status;

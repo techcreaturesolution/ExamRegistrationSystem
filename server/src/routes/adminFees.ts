@@ -6,11 +6,20 @@ import { Application } from '../models/Application.js';
 import { Exam, type ExamDoc } from '../models/Exam.js';
 import { Payment } from '../models/Payment.js';
 import { recheckPayment, refundPayment } from '../services/payments.js';
-import { pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
+import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { parseCsv, toCsv } from '../utils/csv.js';
 import { HttpError } from '../utils/httpError.js';
 
 /* Admin: payments, refunds, bank challan import, fee reports, PDFs. Mounted inside /admin. */
+
+interface ImportRow {
+  line: number;
+  challanNo: string;
+  amount: string;
+  bankRef: string;
+  result?: string;
+  applicationNo?: string;
+}
 const r = Router();
 const MAX_BULK = 2000;
 
@@ -34,7 +43,8 @@ r.post('/payments/:id/refund', async (req, res) => {
 r.get('/applications/:id/pdf/:kind', async (req, res) => {
   const app = await Application.findById(req.params.id).populate<{ exam: ExamDoc }>('exam');
   if (!app) throw new HttpError(404, 'Application not found');
-  const kind = req.params.kind;
+  const kind = String(req.params.kind);
+  if (!isPdfKind(kind)) throw new HttpError(400, 'Unknown document');
   // Admins may print a call letter before release (to check it); other rules still apply.
   const why = pdfAvailable(kind, kind === 'call-letter' ? { ...app.toObject(), exam: { ...app.exam.toObject(), callLetterReleased: true } } : app);
   if (why) throw new HttpError(400, why);
@@ -50,8 +60,7 @@ r.get('/exams/:id/call-letters.pdf', async (req, res) => {
   const apps = await Application.find(filter).sort({ rollNo: 1 }).limit(MAX_BULK + 1);
   if (!apps.length) throw new HttpError(400, 'No verified applications with roll numbers');
   if (apps.length > MAX_BULK) throw new HttpError(400, `More than ${MAX_BULK} call letters; filter by centre`);
-  apps.forEach((a) => (a.exam = exam));
-  const pdf = await renderPdf('call-letter', apps);
+  const pdf = await renderPdf('call-letter', apps.map((a) => ({ ...a.toObject(), exam: exam.toObject() })));
   res.type('application/pdf').attachment(`call-letters-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}${req.query.center ? `-${String(req.query.center).replace(/[^A-Za-z0-9]/g, '')}` : ''}.pdf`).send(pdf);
 });
 
@@ -62,8 +71,8 @@ const COLS = {
   bankRef: ['bankref', 'reference', 'refno', 'transactionid', 'journalno', 'utr'],
   paidDate: ['paiddate', 'date', 'paymentdate', 'txndate'],
 };
-const norm = (h) => h.toLowerCase().replace(/[^a-z]/g, '');
-const parseDate = (v) => {
+const norm = (h: string): string => h.toLowerCase().replace(/[^a-z]/g, '');
+const parseDate = (v: string): Date | null => {
   const m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(v.trim());
   const d = m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])) : new Date(v);
   return Number.isNaN(d.getTime()) ? null : d;
@@ -77,11 +86,11 @@ r.post('/fees/import', async (req, res) => {
   const missing = Object.keys(idx).filter((k) => idx[k] < 0);
   if (missing.length) throw new HttpError(400, `Missing column(s): ${missing.join(', ')}. Expected header: challanNo,amount,bankRef,paidDate`);
   if (rows.length > 20000) throw new HttpError(400, 'At most 20000 rows per file');
-  const results = [];
-  const seen = new Set();
+  const results: ImportRow[] = [];
+  const seen = new Set<string>();
   for (const [i, row] of rows.entries()) {
-    const v = (k) => String(row[idx[k]] ?? '').trim();
-    const out = { line: i + 2, challanNo: v('challanNo').toUpperCase(), amount: v('amount'), bankRef: v('bankRef') };
+    const v = (k: string): string => String(row[idx[k]] ?? '').trim();
+    const out: ImportRow = { line: i + 2, challanNo: v('challanNo').toUpperCase(), amount: v('amount'), bankRef: v('bankRef') };
     const paidAt = parseDate(v('paidDate'));
     const amount = Number(out.amount.replace(/[, ]/g, ''));
     if (!out.challanNo || !out.bankRef || !paidAt || !Number.isFinite(amount)) out.result = 'invalid_row';
@@ -104,21 +113,22 @@ r.post('/fees/import', async (req, res) => {
     }
     results.push(out);
   }
-  const summary = results.reduce((a, x) => ({ ...a, [x.result]: (a[x.result] || 0) + 1 }), {});
+  const summary: Record<string, number> = {};
+  for (const x of results) summary[x.result!] = (summary[x.result!] || 0) + 1;
   res.json({ dryRun: body.dryRun, total: results.length, summary, results });
 });
 
-function reportFilter(q) {
-  const f = { status: { $ne: 'draft' } };
+function reportFilter(q: Record<string, unknown>) {
+  const f: Record<string, any> = { status: { $ne: 'draft' } };
   if (q.exam && mongoose.isValidObjectId(q.exam)) f.exam = new mongoose.Types.ObjectId(String(q.exam));
-  const paid = {};
+  const paid: Record<string, Date> = {};
   if (q.from) paid.$gte = new Date(`${q.from}T00:00:00+05:30`);
   if (q.to) paid.$lte = new Date(`${q.to}T23:59:59.999+05:30`);
   return { f, paid: Object.keys(paid).length ? paid : null };
 }
 
 r.get('/reports/fees', async (req, res) => {
-  const { f, paid } = reportFilter(req.query);
+  const { f, paid } = reportFilter(req.query as Record<string, unknown>);
   const paidMatch = { ...f, feeStatus: 'paid', ...(paid ? { paidAt: paid } : {}) };
   const payMatch = f.exam ? { application: { $in: await Application.find({ exam: f.exam }).distinct('_id') } } : {};
   const [byStatus, byMode, byCategory, byDay, byExam, gateway, onlineNoPayment, extraPaid] = await Promise.all([
@@ -158,7 +168,7 @@ r.get('/reports/fees', async (req, res) => {
       { $limit: 200 },
     ]),
   ]);
-  const map = (xs) => Object.fromEntries(xs.map((x) => [x._id ?? 'unknown', { count: x.count, amount: x.amount }]));
+  const map = (xs: any[]) => Object.fromEntries(xs.map((x: any) => [x._id ?? 'unknown', { count: x.count, amount: x.amount }]));
   res.json({
     byStatus: map(byStatus),
     byMode: map(byMode),
@@ -171,7 +181,7 @@ r.get('/reports/fees', async (req, res) => {
 });
 
 r.get('/reports/fees.csv', async (req, res) => {
-  const { f, paid } = reportFilter(req.query);
+  const { f, paid } = reportFilter(req.query as Record<string, unknown>);
   const apps = await Application.find({ ...f, feeStatus: 'paid', ...(paid ? { paidAt: paid } : {}) }).populate<{ exam: ExamDoc }>('exam', 'advtNo').sort({ paidAt: 1 }).limit(100000).lean();
   const csv = toCsv(
     ['Advt No', 'Application No', 'Confirmation No', 'Challan No', 'Category', 'Amount', 'Mode', 'Reference', 'Paid On'],
