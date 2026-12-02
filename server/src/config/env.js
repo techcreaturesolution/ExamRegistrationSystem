@@ -63,7 +63,7 @@ export const env = {
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
   },
   // Demo payments/OTP codes are shown on screen when no provider keys are set (never in production).
-  demoMode: bool(process.env.DEMO_MODE, (process.env.NODE_ENV || 'development') !== 'production'),
+  demoMode: (process.env.NODE_ENV || 'development') !== 'production' && bool(process.env.DEMO_MODE, true),
 };
 
 export function assertSecureConfig() {
