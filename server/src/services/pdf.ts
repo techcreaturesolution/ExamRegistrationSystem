@@ -10,7 +10,7 @@ import { Document } from '../models/Document.js';
 type Loose = Record<string, any>;
 type Doc = PDFKit.PDFDocument;
 type Img = Record<'photo' | 'signature' | 'thumb', Buffer | null>;
-export type PdfKind = 'application' | 'challan' | 'call-letter' | 'receipt';
+export type PdfKind = 'application' | 'challan' | 'call-letter' | 'hall-ticket' | 'receipt';
 
 const M = 36; // page margin (pt)
 const W = 595.28 - 2 * M; // A4 content width
@@ -244,7 +244,7 @@ function challanBody(doc: Doc, app: Loose) {
 
 function callLetterBody(doc: Doc, app: Loose, img: Img) {
   const p = app.snapshot?.personal || {};
-  header(doc, app.exam, 'Call Letter / Hall Ticket');
+  header(doc, app.exam, 'Hall Ticket / Call Letter');
   const top = doc.y;
   kv(
     doc,
@@ -254,21 +254,28 @@ function callLetterBody(doc: Doc, app: Loose, img: Img) {
       ['Date of birth', fmtDate(p.dob)],
       ['Category', CATEGORY_LABELS[app.category] || app.category],
       ['Application No.', app.applicationNo],
-      ['Post', app.exam.postName],
+      ['Post', app.postName || app.exam.postName],
+      ...(app.medium ? ([['Medium', app.medium]] as [string, unknown][]) : []),
       ['Exam date', fmtDate(app.exam.examDate)],
-      ['Reporting time', app.reportingTime],
-      ['Exam centre', [app.examCenter, app.examCenterAddress].filter(Boolean).join(', ')],
+      ...(app.exam.examTime ? ([['Exam time', app.exam.examTime]] as [string, unknown][]) : []),
+      ['Reporting time', app.reportingTime || app.exam.reportingTime],
+      ...(app.exam.gateCloseTime ? ([['Gate closes at', app.exam.gateCloseTime]] as [string, unknown][]) : []),
+      ['Exam centre', app.examCenter],
+      ['Centre address', app.examCenterAddress],
+      ...(app.seatNo ? ([['Seat No.', app.seatNo]] as [string, unknown][]) : []),
     ],
     { width: W - 120 },
   );
   imageBox(doc, img.photo, M + W - 110, top, 110, 130, 'Photograph');
   imageBox(doc, img.signature, M + W - 110, top + 145, 110, 40, 'Signature');
-  doc.y = Math.max(doc.y, top + 200) + 6;
+  imageBox(doc, img.thumb, M + W - 80, top + 200, 50, 60, 'Thumb impression');
+  doc.y = Math.max(doc.y, top + 272) + 6;
   section(doc, 'Instructions to the candidate');
   doc.font('Helvetica').fontSize(8.5).list(
     [
       'Bring this call letter and an original photo ID proof. Entry is not allowed without them.',
-      'Report at the centre by the reporting time. Late comers will not be allowed.',
+      `Report at the centre by the reporting time.${app.exam.gateCloseTime ? ` The gate closes at ${app.exam.gateCloseTime};` : ''} Late comers will not be allowed.`,
+      'Your identity, photograph and thumb impression will be checked against this hall ticket at the centre.',
       'Mobile phones, calculators, smart watches and other electronic devices are not allowed.',
       'Sign and put your left thumb impression in the presence of the invigilator.',
     ],
@@ -313,6 +320,7 @@ const KINDS: Record<PdfKind, KindSpec> = {
   application: { title: 'Application Form', body: applicationBody, images: true },
   challan: { title: 'Fee Payment Challan', body: challanBody },
   'call-letter': { title: 'Call Letter', body: callLetterBody, images: true },
+  'hall-ticket': { title: 'Hall Ticket', body: callLetterBody, images: true },
   receipt: { title: 'Fee Receipt', body: receiptBody },
 };
 export const PDF_KINDS = Object.keys(KINDS) as PdfKind[];
@@ -344,6 +352,65 @@ export async function renderPdf(kind: PdfKind, apps: Loose | Loose[], extra: { p
   return toBuffer(doc);
 }
 
+/** Exam-day attendance sheet for one centre: photo and signature from the application, blank boxes to sign and thumb. */
+export async function renderAttendance(exam: Loose, centre: Loose, apps: Loose[]): Promise<Buffer> {
+  const doc = newDoc(`Attendance - ${centre.name}`);
+  const cols: [string, number][] = [['Sr.', 24], ['Roll No.', 66], ['Seat', 30], ['Candidate', 150], ['Photo', 46], ['Signature', 77], ['Sign at centre', 70], ['Thumb', 60]];
+  const rowH = 58;
+  const top = () => {
+    header(doc, exam, 'Attendance Sheet');
+    doc.font('Helvetica').fontSize(9).text(`Centre ${centre.code}: ${centre.name}, ${[centre.address, centre.city, centre.district].filter(Boolean).join(', ')}`, M, doc.y, { width: W });
+    doc.text(`Exam date ${fmtDate(exam.examDate)}${exam.examTime ? `, ${exam.examTime}` : ''} - Candidates ${apps.length}`, { width: W });
+    let x = M;
+    const y = doc.y + 4;
+    doc.font('Helvetica-Bold').fontSize(8);
+    for (const [h, w] of cols) {
+      doc.rect(x, y, w, 16).stroke('#64748b');
+      doc.text(h, x + 2, y + 4, { width: w - 4, align: 'center' });
+      x += w;
+    }
+    doc.y = y + 16;
+  };
+  top();
+  for (const [i, app] of apps.entries()) {
+    if (doc.y + rowH > doc.page.height - M - 60) {
+      doc.addPage();
+      top();
+    }
+    const img = await images(app);
+    const p = app.snapshot?.personal || {};
+    const y = doc.y;
+    let x = M;
+    const cell = (w: number, fn?: () => void) => {
+      doc.rect(x, y, w, rowH).stroke('#64748b');
+      fn?.();
+      x += w;
+    };
+    const txt = (t: string, w: number) => () => doc.font('Helvetica').fontSize(8).text(t, x + 3, y + 4, { width: w - 6, height: rowH - 6 });
+    const pic = (buf: Buffer | null, w: number) => () => {
+      if (!buf) return;
+      try {
+        doc.image(buf, x + 2, y + 2, { fit: [w - 4, rowH - 4], align: 'center', valign: 'center' });
+      } catch {
+        /* unreadable image */
+      }
+    };
+    cell(cols[0][1], txt(String(i + 1), cols[0][1]));
+    cell(cols[1][1], txt(app.rollNo || '-', cols[1][1]));
+    cell(cols[2][1], txt(app.seatNo ? String(app.seatNo) : '-', cols[2][1]));
+    cell(cols[3][1], txt(`${fullName(p)}\nDOB ${fmtDate(p.dob)} - ${app.category || ''}${p.isPwD ? ' - PwD' : ''}`, cols[3][1]));
+    cell(cols[4][1], pic(img.photo, cols[4][1]));
+    cell(cols[5][1], pic(img.signature, cols[5][1]));
+    cell(cols[6][1]);
+    cell(cols[7][1]);
+    doc.y = y + rowH;
+  }
+  ensure(doc, 60);
+  doc.font('Helvetica').fontSize(9).text('Present: ________    Absent: ________', M, doc.y + 16, { width: W });
+  doc.text("Invigilator's name and signature: ______________________    Centre supervisor's signature: ______________________", M, doc.y + 12, { width: W });
+  return toBuffer(doc);
+}
+
 /** null when the document can be generated, otherwise the reason it can't. */
 /** Returns why `kind` cannot be printed for `app`, or null when it can. */
 export function pdfAvailable(kind: string, app: Loose): string | null {
@@ -352,7 +419,7 @@ export function pdfAvailable(kind: string, app: Loose): string | null {
   if (app.status === 'withdrawn' && kind !== 'application' && kind !== 'receipt') return 'Application is withdrawn';
   if (kind === 'challan' && (app.feeStatus === 'not_required' || !app.challanNo)) return 'No fee is payable on this application';
   if (kind === 'receipt' && app.feeStatus !== 'paid') return 'Fee is not paid yet';
-  if (kind === 'call-letter' && (app.status !== 'verified' || !app.rollNo || !app.exam?.callLetterReleased)) return 'Call letter is not available yet';
+  if ((kind === 'call-letter' || kind === 'hall-ticket') && (app.status !== 'verified' || !app.rollNo || !app.exam?.callLetterReleased)) return 'Call letter is not available yet';
   return null;
 }
 

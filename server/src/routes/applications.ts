@@ -11,6 +11,8 @@ import { formGaps, formSchema, cleanForm, endOfDay, type FormInput } from '../se
 import { applyLateFee, assertPayable, checkoutSignatureValid, completePayment, createOrder, recheckPayment, redirectCheckout } from '../services/payments.js';
 import { isPdfKind, pdfAvailable, pdfFileName, renderPdf } from '../services/pdf.js';
 import { profileGaps } from '../services/profile.js';
+import { centreChangeOpen, examCentres, noSeat, releaseSeat, reserveSeat, seatFields } from '../services/seats.js';
+import { SeatLoad } from '../models/SeatLoad.js';
 import { HttpError } from '../utils/httpError.js';
 import { loadProfile } from './profile.js';
 
@@ -157,8 +159,10 @@ r.post('/:id/withdraw', async (req, res) => {
   if (!['confirmed', 'verified'].includes(app.status)) throw new HttpError(400, 'Only confirmed applications can be withdrawn');
   if (app.exam.callLetterReleased) throw new HttpError(400, 'Call letters are released; candidature can no longer be withdrawn');
   if (app.exam.examDate && new Date() > app.exam.examDate) throw new HttpError(400, 'The exam date is over');
-  app.set({ status: 'withdrawn', withdrawnAt: new Date(), withdrawReason: reason, rollNo: undefined, examCenter: undefined, examCenterAddress: undefined });
+  const seat = app.center;
+  app.set({ status: 'withdrawn', withdrawnAt: new Date(), withdrawReason: reason, rollNo: undefined, ...noSeat });
   await app.save();
+  await releaseSeat(app.exam._id, seat);
   await Payment.updateMany({ application: app._id, status: 'created' }, { $set: { status: 'failed', error: 'Application withdrawn' } });
   await notify(req.user, {
     subject: `Candidature withdrawn – ${app.exam.advtNo}`,
@@ -238,6 +242,45 @@ r.post('/:id/payment/verify', async (req, res) => {
   }
   if (!env.demoMode) throw new HttpError(400, 'Demo payments are disabled');
   await settle(`DEMO${Date.now().toString(36).toUpperCase()}`);
+});
+
+// Centre-change window: cities the candidate may move to, with seats left once seats are allocated.
+r.get('/:id/center-options', async (req, res) => {
+  const app = await ownApplication(req);
+  const centres = await examCentres(app.exam);
+  const loads = await SeatLoad.find({ exam: app.exam._id }).lean();
+  const used = Object.fromEntries(loads.map((l) => [String(l.center), l.used]));
+  const options = app.exam.examCenters.map((city) => {
+    const inCity = centres.filter((c) => c.city === city);
+    return { city, seatsLeft: inCity.length ? inCity.reduce((s, c) => s + Math.max(0, c.capacity - (used[String(c._id)] || 0)), 0) : null };
+  });
+  res.json({ open: centreChangeOpen(app.exam) && ['confirmed', 'verified'].includes(app.status) && !app.exam.callLetterReleased, start: app.exam.centerChangeStart, end: app.exam.centerChangeEnd, options });
+});
+
+r.post('/:id/center', async (req, res) => {
+  const { city } = z.object({ city: z.string().trim().min(1).max(80) }).parse(req.body || {});
+  const app = await ownApplication(req);
+  if (!['confirmed', 'verified'].includes(app.status)) throw new HttpError(400, 'Only confirmed applications can change centre');
+  if (app.exam.callLetterReleased) throw new HttpError(400, 'Hall tickets are released; the centre can no longer change');
+  if (!centreChangeOpen(app.exam)) throw new HttpError(400, 'The centre-change window is not open');
+  if (!app.exam.examCenters.includes(city)) throw new HttpError(400, 'Choose an exam centre from the list');
+  if (city === app.preferredCenter && (!app.center || !app.centerOverflow)) throw new HttpError(400, 'This is already your centre');
+  const old = app.center;
+  if (old) {
+    const seat = await reserveSeat(app.exam._id, (await examCentres(app.exam)).filter((c) => c.city === city));
+    if (!seat) throw new HttpError(409, `No seats left at ${city}. Choose another centre.`);
+    const moved = await Application.updateOne({ _id: app._id, center: old }, { $set: { ...seatFields(seat.center, seat.seatNo, city), preferredCenter: city }, $inc: { centerChanges: 1 } });
+    if (!moved.modifiedCount) {
+      await releaseSeat(app.exam._id, seat.center._id);
+      throw new HttpError(409, 'Your centre changed in another window. Reload and try again.');
+    }
+    await releaseSeat(app.exam._id, old);
+  } else {
+    await Application.updateOne({ _id: app._id }, { $set: { preferredCenter: city }, $inc: { centerChanges: 1 } });
+  }
+  const updated = await Application.findById(app._id).populate<{ exam: ExamDoc }>('exam');
+  await notify(req.user, { subject: `Exam centre changed – ${app.exam.advtNo}`, text: `Dear ${req.user.name},\n\nYour exam centre for application ${app.applicationNo} is now ${updated!.examCenter || city}.\n\n${env.orgName}`, sms: `Exam centre for ${app.applicationNo} changed to ${city}. ${env.orgName}` });
+  res.json({ application: updated });
 });
 
 r.get('/:id/call-letter', async (req, res) => {

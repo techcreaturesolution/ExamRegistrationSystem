@@ -36,6 +36,11 @@ const applicationSchema = new mongoose.Schema(
     verifiedBy: { type: ObjectId, ref: 'User' },
     remarks: String,
     rollNo: { type: String, sparse: true },
+    center: { type: ObjectId, ref: 'Center' },
+    seatNo: Number,
+    // Seat is outside the candidate's preferred city because it was full.
+    centerOverflow: Boolean,
+    centerChanges: { type: Number, default: 0 },
     examCenter: String,
     examCenterAddress: String,
     reportingTime: String,

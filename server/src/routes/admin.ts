@@ -8,6 +8,9 @@ import { Profile } from '../models/Profile.js';
 import { User, type UserDoc } from '../models/User.js';
 import feeRoutes from './adminFees.js';
 import staffRoutes from './adminStaff.js';
+import centreRoutes from './adminCentres.js';
+import { examCentres, noSeat, preferenceOrder, releaseSeat, reserveSeat, seatFields } from '../services/seats.js';
+import { Center } from '../models/Center.js';
 import { requirePerm } from '../middleware/auth.js';
 import { audit, diff } from '../services/audit.js';
 import { profileGaps } from '../services/profile.js';
@@ -19,6 +22,7 @@ const optDate = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.
 const money = z.coerce.number().min(0).default(0);
 r.use(feeRoutes);
 r.use(staffRoutes);
+r.use(centreRoutes);
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const examSchema = z
@@ -57,11 +61,17 @@ const examSchema = z
     certificateValidFrom: optDate,
     consentRequired: z.boolean().default(false),
     consentEnd: optDate,
+    centerChangeStart: optDate,
+    centerChangeEnd: optDate,
+    examTime: z.string().trim().max(40).optional().default(''),
+    reportingTime: z.string().trim().max(40).optional().default(''),
+    gateCloseTime: z.string().trim().max(40).optional().default(''),
   })
   .refine((e) => new Set(e.posts.map((p) => p.code)).size === e.posts.length, { path: ['posts'], message: 'Post codes must be unique' })
   .refine((e) => new Set(e.questions.map((q) => q.key)).size === e.questions.length, { path: ['questions'], message: 'Question keys must be unique' })
   .refine((e) => e.questions.every((q) => q.type !== 'select' || q.options.length >= 2), { path: ['questions'], message: 'A list question needs at least 2 options' })
   .refine((e) => !e.lateFeeLastDate || !e.lateFee || e.lateFeeLastDate >= (e.feeLastDate || e.applyEnd), { path: ['lateFeeLastDate'], message: 'Late-fee last date must be on or after the fee last date' })
+  .refine((e) => !e.centerChangeStart === !e.centerChangeEnd && (!e.centerChangeEnd || e.centerChangeEnd >= e.centerChangeStart!), { path: ['centerChangeEnd'], message: 'Give both centre-change dates, end on or after start' })
   .refine((e) => e.applyEnd > e.applyStart, { path: ['applyEnd'], message: 'Last date must be after start date' })
   .refine((e) => e.ageMax >= e.ageMin, { path: ['ageMax'], message: 'Maximum age must be ≥ minimum age' });
 
@@ -139,26 +149,41 @@ r.delete('/exams/:id', requirePerm('exams'), async (req, res) => {
   res.json({ ok: true });
 });
 
-// Roll numbers go to verified applications without one, in confirmation order; centre = candidate's preferred centre.
+// Roll numbers go to verified applications without one, in confirmation order. With a centre master, each gets a seat
+// in the preferred city, overflowing to the same district and then other centres; applications with no seat left get no roll number.
 r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
   const body = z.object({ prefix: z.string().trim().max(10).default(''), startFrom: z.coerce.number().int().min(1).default(100001), reportingTime: z.string().trim().max(40).optional().default('') }).parse(req.body);
   const exam = await Exam.findById(req.params.id);
   if (!exam) throw new HttpError(404, 'Exam not found');
-  const assigned = await Application.find({ exam: exam._id, rollNo: { $type: 'string' } }).select('rollNo').lean();
-  const used = new Set(assigned.map((a) => a.rollNo));
+  const holders = await Application.find({ exam: exam._id, rollNo: { $type: 'string' } }).select('rollNo').lean();
+  const used = new Set(holders.map((a) => a.rollNo));
   const pending = await Application.find({ exam: exam._id, status: 'verified', rollNo: { $exists: false }, ...(exam.consentRequired ? { 'consent.given': true } : {}) }).sort({ confirmedAt: 1 });
+  const centres = await examCentres(exam);
   let n = body.startFrom;
+  let assigned = 0;
+  let overflow = 0;
+  let unallocated = 0;
   for (const app of pending) {
+    if (centres.length && !app.center) {
+      const seat = await reserveSeat(exam._id, preferenceOrder(centres, app.preferredCenter));
+      if (!seat) {
+        unallocated += 1;
+        continue;
+      }
+      app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    }
+    if (app.centerOverflow) overflow += 1;
     while (used.has(`${body.prefix}${n}`)) n += 1;
     app.rollNo = `${body.prefix}${n}`;
     used.add(app.rollNo);
     app.examCenter ||= app.preferredCenter || exam.examCenters[0] || '';
-    if (body.reportingTime) app.reportingTime = body.reportingTime;
+    if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
     await app.save();
+    assigned += 1;
     n += 1;
   }
-  await audit(req, { action: 'exam.roll_numbers', entity: 'exam', entityId: exam._id, summary: `${pending.length} roll numbers assigned for ${exam.advtNo}`, changes: { prefix: body.prefix, startFrom: body.startFrom } });
-  res.json({ assigned: pending.length });
+  await audit(req, { action: 'exam.roll_numbers', entity: 'exam', entityId: exam._id, summary: `${assigned} roll numbers assigned for ${exam.advtNo}${unallocated ? `, ${unallocated} without a seat` : ''}`, changes: { prefix: body.prefix, startFrom: body.startFrom, overflow, unallocated } });
+  res.json({ assigned, overflow, unallocated });
 });
 
 function appFilter(q: Record<string, any>) {
@@ -228,8 +253,10 @@ r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   app.remarks = body.remarks;
   app.verifiedAt = new Date();
   app.verifiedBy = req.user._id;
-  if (body.decision !== 'verified') app.rollNo = undefined;
+  const seat = body.decision !== 'verified' ? app.center : undefined;
+  if (body.decision !== 'verified') app.set({ rollNo: undefined, ...(seat ? noSeat : {}) });
   await app.save();
+  if (seat) await releaseSeat(app.exam as never, seat);
   await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
   res.json({ application: app });
 });
@@ -253,13 +280,27 @@ r.patch('/applications/:id/fee', requirePerm('fees'), async (req, res) => {
 });
 
 r.patch('/applications/:id/center', requirePerm('exams'), async (req, res) => {
-  const body = z.object({ examCenter: z.string().trim().max(120), examCenterAddress: z.string().trim().max(300).optional().default(''), reportingTime: z.string().trim().max(40).optional().default('') }).parse(req.body);
+  const body = z.object({ centerId: z.string().optional(), examCenter: z.string().trim().max(120).optional().default(''), examCenterAddress: z.string().trim().max(300).optional().default(''), reportingTime: z.string().trim().max(40).optional().default('') }).parse(req.body);
   const app = await Application.findById(req.params.id);
   if (!app) throw new HttpError(404, 'Application not found');
+  if (app.status === 'withdrawn') throw new HttpError(400, 'The candidate has withdrawn this application');
   const before = app.toObject();
-  app.set(body);
+  const old = app.center;
+  if (body.centerId) {
+    const centre = await Center.findOne({ _id: body.centerId, active: true });
+    if (!centre) throw new HttpError(400, 'Choose an active centre');
+    if (String(old) !== String(centre._id)) {
+      const seat = await reserveSeat(app.exam as never, [centre]);
+      if (!seat) throw new HttpError(409, `${centre.name} is full`);
+      app.set(seatFields(centre, seat.seatNo, app.preferredCenter));
+    }
+  } else {
+    app.set({ ...noSeat, examCenter: body.examCenter, examCenterAddress: body.examCenterAddress });
+  }
+  if (body.reportingTime) app.reportingTime = body.reportingTime;
   await app.save();
-  await audit(req, { action: 'application.center', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), Object.keys(body)) });
+  if (old && String(old) !== String(app.center)) await releaseSeat(app.exam as never, old);
+  await audit(req, { action: 'application.center', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['examCenter', 'examCenterAddress', 'seatNo', 'reportingTime']) });
   res.json({ application: app });
 });
 
