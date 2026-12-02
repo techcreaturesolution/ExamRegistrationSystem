@@ -349,7 +349,7 @@ export interface FeeReport {
   gateway: { provider: GatewayCode; status: Payment['status']; count: number; amount: number }[];
   reconciliation: {
     onlineWithoutPayment: { _id: Id; applicationNo: string; feeAmount: number; paymentRef?: string }[];
-    unmatchedPayments: { _id: Id; applicationId: Id; applicationNo: string; provider: GatewayCode; orderId: string; paymentId?: string; amount: number; status: string }[];
+    unmatchedPayments: { _id: Id; applicationId: Id; applicationNo: string; provider: GatewayCode; orderId: string; paymentId?: string; amount: number; status: string; paidAt?: ISODate }[];
   };
 }
 

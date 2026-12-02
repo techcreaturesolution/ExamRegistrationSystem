@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import { Alert, Field, Spinner, Stat } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { CATEGORY_LABELS, fmtDateTime, inr } from '../../lib/format';
-import type { Exam, FeeReport, ImportResult } from '../../lib/types';
+import type { CountAmount, Exam, FeeReport, ImportResult } from '../../lib/types';
 
-const RESULT_LABELS = {
+const RESULT_LABELS: Record<string, string> = {
   paid: 'Marked paid',
   already_paid: 'Already paid',
   not_found: 'Challan not found',
@@ -15,7 +15,7 @@ const RESULT_LABELS = {
   duplicate_in_file: 'Duplicate in file',
 };
 
-function Breakdown({ title, data, labels = {} }) {
+function Breakdown({ title, data, labels = {} }: { title: string; data?: Record<string, CountAmount>; labels?: Record<string, string> }) {
   const rows = Object.entries(data || {});
   return (
     <div className="card">
@@ -63,12 +63,13 @@ export default function Fees() {
     load();
   }, [load]);
 
-  async function runImport(dryRun) {
+  async function runImport(dryRun: boolean) {
+    if (!file) return;
     setBusy(true);
     setError('');
     try {
       const csv = await file.text();
-      setImp((await api.post('/admin/fees/import', { csv, dryRun })).data);
+      setImp((await api.post<ImportResult>('/admin/fees/import', { csv, dryRun })).data);
       if (!dryRun) load();
     } catch (e) {
       setError(errorMessage(e));
@@ -79,7 +80,7 @@ export default function Fees() {
 
   const paid = rep?.byStatus?.paid || { count: 0, amount: 0 };
   const pending = rep?.byStatus?.pending || { count: 0, amount: 0 };
-  const recon = rep?.reconciliation;
+  const recon = rep?.reconciliation ?? { onlineWithoutPayment: [], unmatchedPayments: [] };
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -233,7 +234,10 @@ export default function Fees() {
         <p className="text-sm text-slate-600">
           CSV with a header row: <code>challanNo,amount,bankRef,paidDate</code> (date as DD/MM/YYYY or YYYY-MM-DD). Rows whose challan number and amount match a pending fee are marked paid. Run a check first to see what will change.
         </p>
-        <input type="file" accept=".csv,text/csv" onChange={(e) => (setFile(e.target.files[0] || null), setImp(null))} />
+        <input type="file" accept=".csv,text/csv" onChange={(e) => {
+            setFile(e.target.files?.[0] || null);
+            setImp(null);
+          }} />
         <div className="flex gap-2">
           <button className="btn-secondary" disabled={!file || busy} onClick={() => runImport(true)}>
             Check file
@@ -266,7 +270,7 @@ export default function Fees() {
                       <td className="font-mono text-xs">{r.challanNo}</td>
                       <td>{r.amount}</td>
                       <td className="font-mono text-xs">{r.bankRef}</td>
-                      <td className={r.result === 'paid' ? 'text-emerald-700' : 'text-slate-600'}>{RESULT_LABELS[r.result] || r.result}</td>
+                      <td className={r.result === 'paid' ? 'text-emerald-700' : 'text-slate-600'}>{RESULT_LABELS[r.result ?? ''] || r.result}</td>
                     </tr>
                   ))}
                 </tbody>

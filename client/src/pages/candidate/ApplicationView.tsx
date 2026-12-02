@@ -4,21 +4,51 @@ import { Alert, Badge, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
-import type { ApplicationDetail, Payment } from '../../lib/types';
+import type { ApplicationDetail, GatewayCode, Payment } from '../../lib/types';
 
-function loadRazorpay() {
+interface RazorpayResponse {
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+interface RazorpayInstance {
+  on: (event: 'payment.failed', cb: (r: { error?: { description?: string } }) => void) => void;
+  open: () => void;
+}
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+  }
+}
+
+interface CheckoutOrder {
+  provider: GatewayCode;
+  orderId: string;
+  amount: number;
+  currency: string;
+  name?: string;
+  description?: string;
+  keyId?: string;
+  prefill?: Record<string, string | undefined>;
+  redirect?: RedirectForm | null;
+}
+interface RedirectForm {
+  url: string;
+  fields: Record<string, string>;
+}
+
+function loadRazorpay(): Promise<void> {
   if (window.Razorpay) return Promise.resolve();
-  return new Promise((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const s = document.createElement('script');
     s.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    s.onload = resolve;
+    s.onload = () => resolve();
     s.onerror = () => reject(new Error('Could not load the payment gateway. Check your internet connection.'));
     document.body.appendChild(s);
   });
 }
 
 /** PayU / CCAvenue: the browser posts a signed form to the gateway's hosted page. */
-function submitRedirect({ url, fields }) {
+function submitRedirect({ url, fields }: RedirectForm) {
   const f = document.createElement('form');
   f.method = 'POST';
   f.action = url;
@@ -33,7 +63,7 @@ function submitRedirect({ url, fields }) {
   f.submit();
 }
 
-const RETURN_MSG = {
+const RETURN_MSG: Record<string, ['success' | 'error' | 'warn', string]> = {
   success: ['success', 'Fee paid successfully. A receipt has been sent to your email / mobile.'],
   failed: ['error', 'Payment failed. No fee was recorded; you can try again or pay with the challan.'],
   cancelled: ['warn', 'Payment was cancelled.'],
@@ -58,7 +88,7 @@ export default function ApplicationView() {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [gateway, setGateway] = useState('');
   const [params, setParams] = useSearchParams();
-  const returned = RETURN_MSG[params.get('payment')];
+  const returned = RETURN_MSG[params.get('payment') ?? ''];
   const meta = useMeta();
   const gateways = meta?.features?.gateways || [];
   const load = useCallback(
@@ -76,7 +106,7 @@ export default function ApplicationView() {
     load();
   }, [load]);
 
-  async function act(fn) {
+  async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError('');
     try {
@@ -89,9 +119,9 @@ export default function ApplicationView() {
   }
 
   async function payOnline() {
-    const { data: o } = await api.post(`/applications/${id}/payment/order`, { provider: gateway || gateways[0]?.code });
+    const { data: o } = await api.post<CheckoutOrder>(`/applications/${id}/payment/order`, { provider: gateway || gateways[0]?.code });
     if (o.redirect) return submitRedirect(o.redirect);
-    const verify = async (body) => {
+    const verify = async (body: { paymentId?: string; signature?: string }) => {
       await api.post(`/applications/${id}/payment/verify`, { orderId: o.orderId, ...body });
       setPaidMsg('Fee paid successfully. A receipt has been sent to your email / mobile.');
       await load();
@@ -101,8 +131,10 @@ export default function ApplicationView() {
       return;
     }
     await loadRazorpay();
-    await new Promise((resolve, reject) => {
-      const rzp = new window.Razorpay({
+    const Razorpay = window.Razorpay;
+    if (!Razorpay) throw new Error('Could not load the payment gateway.');
+    await new Promise<void>((resolve, reject) => {
+      const rzp = new Razorpay({
         key: o.keyId,
         order_id: o.orderId,
         amount: o.amount,
@@ -111,7 +143,7 @@ export default function ApplicationView() {
         description: o.description,
         prefill: o.prefill,
         theme: { color: '#1d4ed8' },
-        handler: (r) => verify({ paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject),
+        handler: (r: RazorpayResponse) => verify({ paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject),
         modal: { ondismiss: () => resolve() },
       });
       rzp.on('payment.failed', (r) => reject(new Error(r.error?.description || 'Payment failed')));
