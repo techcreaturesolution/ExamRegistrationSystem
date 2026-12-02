@@ -151,11 +151,13 @@ r.post('/exams/:id/objections/decide', perm, async (req, res) => {
   const prov = await AnswerKey.findOne({ exam: exam._id, stage: 'provisional' });
   if (!prov || body.questionNo > prov.answers.length) throw new HttpError(400, 'No such question in the provisional key');
   let revised: string | undefined;
-  if (body.status === 'accepted' && body.revisedAnswer) {
-    [revised] = parseKey(body.revisedAnswer, 1);
-    const final = (await AnswerKey.findOne({ exam: exam._id, stage: 'final' })) || new AnswerKey({ exam: exam._id, stage: 'final', answers: [...prov.answers] });
-    final.answers = final.answers.map((a, i) => (i === body.questionNo - 1 ? revised! : a));
-    await final.save();
+  if (body.status === 'accepted' && body.revisedAnswer) [revised] = parseKey(body.revisedAnswer, 1);
+  // Without a revision (or on rejection) the question goes back to the provisional answer, undoing an earlier acceptance.
+  const final = await AnswerKey.findOne({ exam: exam._id, stage: 'final' });
+  if (revised || final) {
+    const k = final || new AnswerKey({ exam: exam._id, stage: 'final', answers: [...prov.answers] });
+    k.answers = k.answers.map((a, i) => (i === body.questionNo - 1 ? (revised ?? prov.answers[i]) : a));
+    await k.save();
   }
   const out = await Objection.updateMany(
     { exam: exam._id, questionNo: body.questionNo, feeStatus: { $in: ['paid', 'not_required'] } },
