@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { Exam, type ExamDoc } from '../models/Exam.js';
@@ -160,8 +161,13 @@ r.post('/:id/withdraw', async (req, res) => {
   if (app.exam.callLetterReleased) throw new HttpError(400, 'Call letters are released; candidature can no longer be withdrawn');
   if (app.exam.examDate && new Date() > app.exam.examDate) throw new HttpError(400, 'The exam date is over');
   const seat = app.center;
+  const prior = app.status;
   app.set({ status: 'withdrawn', withdrawnAt: new Date(), withdrawReason: reason, rollNo: undefined, ...noSeat });
-  await app.save();
+  // Only if no admin moved the seat or changed the status meanwhile, so the right seat is released exactly once.
+  app.$where = { status: prior, center: seat ?? null };
+  await app.save().catch((e) => {
+    throw e instanceof mongoose.Error.DocumentNotFoundError ? new HttpError(409, 'Your application changed in another window. Reload and try again.') : e;
+  });
   await releaseSeat(app.exam._id, seat);
   await Payment.updateMany({ application: app._id, status: 'created' }, { $set: { status: 'failed', error: 'Application withdrawn' } });
   await notify(req.user, {

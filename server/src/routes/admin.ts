@@ -259,6 +259,12 @@ r.get('/applications/:id', async (req, res) => {
   res.json({ application: app });
 });
 
+// save() with $where throws DocumentNotFoundError when another request changed the application first.
+const changed = (e: unknown): never => {
+  if (e instanceof mongoose.Error.DocumentNotFoundError) throw new HttpError(409, 'This application changed in another window. Reload and try again.');
+  throw e;
+};
+
 r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
@@ -275,7 +281,8 @@ r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   app.verifiedBy = req.user._id;
   const seat = body.decision !== 'verified' ? app.center : undefined;
   if (body.decision !== 'verified') app.set({ rollNo: undefined, ...(seat ? noSeat : {}) });
-  await app.save();
+  app.$where = { status: before.status, center: before.center ?? null };
+  await app.save().catch(changed);
   if (seat) await releaseSeat(app.exam as never, seat);
   await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
   res.json({ application: app });
@@ -318,7 +325,13 @@ r.patch('/applications/:id/center', requirePerm('exams'), async (req, res) => {
     app.set({ ...noSeat, examCenter: body.examCenter, examCenterAddress: body.examCenterAddress });
   }
   if (body.reportingTime) app.reportingTime = body.reportingTime;
-  await app.save();
+  app.$where = { status: before.status, center: old ?? null };
+  try {
+    await app.save();
+  } catch (e) {
+    if (app.center && String(old) !== String(app.center)) await releaseSeat(app.exam as never, app.center);
+    changed(e);
+  }
   if (old && String(old) !== String(app.center)) await releaseSeat(app.exam as never, old);
   await audit(req, { action: 'application.center', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['examCenter', 'examCenterAddress', 'seatNo', 'reportingTime']) });
   res.json({ application: app });
