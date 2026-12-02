@@ -7,7 +7,7 @@ import { api, downloadFile, errorMessage, openFile } from '../../lib/api';
 import { EDU_LABELS, fmtDateTime, inr } from '../../lib/format';
 import { ApplicationSheet } from '../candidate/Print';
 import type { PrintableApp } from '../candidate/Print';
-import type { AdminApplication, Payment } from '../../lib/types';
+import type { AdminApplication, Center, Payment } from '../../lib/types';
 
 export default function ApplicationDetail() {
   const can = useCan();
@@ -18,7 +18,11 @@ export default function ApplicationDetail() {
   const [remarks, setRemarks] = useState('');
   const [payRef, setPayRef] = useState('');
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [center, setCenter] = useState({ examCenter: '', examCenterAddress: '', reportingTime: '' });
+  const [center, setCenter] = useState({ centerId: '', examCenter: '', examCenterAddress: '', reportingTime: '' });
+  const [centres, setCentres] = useState<Center[]>([]);
+  useEffect(() => {
+    api.get<{ centres: Center[] }>('/admin/centres').then((r) => setCentres(r.data.centres.filter((c) => c.active))).catch(() => setCentres([]));
+  }, []);
   const load = useCallback(
     () =>
       api
@@ -27,7 +31,7 @@ export default function ApplicationDetail() {
           const x = r.data.application;
           setA(x);
           setRemarks(x.remarks || '');
-          setCenter({ examCenter: x.examCenter || '', examCenterAddress: x.examCenterAddress || '', reportingTime: x.reportingTime || '' });
+          setCenter({ centerId: x.center || '', examCenter: x.examCenter || '', examCenterAddress: x.examCenterAddress || '', reportingTime: x.reportingTime || '' });
           return api.get(`/admin/applications/${id}/payments`).then((p) => setPayments(p.data.payments));
         })
         .catch((e) => setError(errorMessage(e))),
@@ -146,12 +150,28 @@ export default function ApplicationDetail() {
             }}
           >
             <div className="h2">Exam centre</div>
+            {centres.length > 0 && (
+              <Field label="Centre from master" hint={a.seatNo ? `Seat ${a.seatNo}${a.centerOverflow ? ' (overflow from preferred city)' : ''}` : 'Moving takes a seat at the new centre if one is free'}>
+                <select className="input" value={center.centerId} onChange={(e) => setCenter({ ...center, centerId: e.target.value })}>
+                  <option value="">— Not from master (type below) —</option>
+                  {centres.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.code} · {c.name}, {c.city} ({c.capacity} seats)
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {!center.centerId && (
+              <>
             <Field label="Centre">
               <input className="input" value={center.examCenter} onChange={(e) => setCenter({ ...center, examCenter: e.target.value })} />
             </Field>
             <Field label="Centre address">
               <textarea className="input" rows={2} value={center.examCenterAddress} onChange={(e) => setCenter({ ...center, examCenterAddress: e.target.value })} />
             </Field>
+              </>
+            )}
             <Field label="Reporting time">
               <input className="input" value={center.reportingTime} onChange={(e) => setCenter({ ...center, reportingTime: e.target.value })} />
             </Field>
@@ -209,7 +229,7 @@ export default function ApplicationDetail() {
               ['application', 'Application PDF', true],
               ['challan', 'Challan PDF', a.feeStatus !== 'not_required'],
               ['receipt', 'Receipt PDF', a.feeStatus === 'paid'],
-              ['call-letter', 'Call letter PDF', a.status === 'verified' && a.rollNo],
+              ['hall-ticket', 'Hall ticket PDF', a.status === 'verified' && a.rollNo],
             ]
               .filter((x) => x[2])
               .map(([k, label]) => (

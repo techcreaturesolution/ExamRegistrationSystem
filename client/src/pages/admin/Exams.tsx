@@ -39,7 +39,7 @@ export default function Exams() {
     const startFrom = window.prompt('Start from number', '100001');
     if (!startFrom) return;
     const reportingTime = window.prompt('Reporting time (optional)', '09:30 AM') || '';
-    act(() => api.post(`/admin/exams/${e._id}/roll-numbers`, { prefix, startFrom, reportingTime }), (d: { assigned: number }) => `Assigned ${d.assigned} roll number(s) to verified applications`);
+    act(() => api.post(`/admin/exams/${e._id}/roll-numbers`, { prefix, startFrom, reportingTime }), (d: { assigned: number; overflow?: number; unallocated?: number }) => `Assigned ${d.assigned} roll number(s) and seats${d.overflow ? `; ${d.overflow} moved to another centre because the preferred city was full` : ''}${d.unallocated ? `; ${d.unallocated} got no seat (add centre capacity and assign again)` : ''}`);
   }
   if (!exams) return error ? <Alert>{error}</Alert> : <Spinner />;
   return (
@@ -94,6 +94,9 @@ export default function Exams() {
                     <div className="flex flex-wrap gap-1">
                       <Link className="btn-secondary btn-sm" to={`/admin/exams/${e._id}`}>
                         {can('exams') ? 'Edit' : 'View'}
+                      </Link>
+                      <Link className="btn-secondary btn-sm" to={`/admin/exams/${e._id}/seating`}>
+                        Seating
                       </Link>
                       {can('exams') && e.status !== 'published' && (
                         <button className="btn-success btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { status: 'published' }), 'Published')}>
