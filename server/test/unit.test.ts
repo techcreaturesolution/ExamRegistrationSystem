@@ -28,3 +28,10 @@ test('fee by category with PwD exemption', () => {
   assert.equal(feeFor(exam, { category: 'GEN', isPwD: true }), 0);
   assert.equal(feeFor(exam, { category: 'SC' }), 0);
 });
+
+test('parseResponses keeps one answer per question in every layout', async () => {
+  const { parseResponses } = await import('../src/services/results.js');
+  assert.deepEqual(parseResponses('AB-D'), ['A', 'B', '-', 'D']);
+  assert.deepEqual(parseResponses('A B - D'), ['A', 'B', '-', 'D']);
+  assert.deepEqual(parseResponses('A,,C/D,D'), ['A', '', 'C/D', 'D']);
+});

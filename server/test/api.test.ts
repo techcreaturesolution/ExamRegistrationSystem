@@ -802,6 +802,11 @@ test('answer key, paid objections, final key, score upload, normalisation, cut-o
   assert.equal((await call(tok, 'POST', `/applications/${a0}/objections`, { items: [{ questionNo: 3, claimed: 'A', reason: 'Window is closed now' }] })).status, 400);
   const decided = await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'accepted', response: 'Both B and C are correct', revisedAnswer: 'B/C' });
   assert.deepEqual(decided.data, { updated: 1, revised: 'B/C' });
+  const finalQ2 = async () => (await call(adm, 'GET', `/admin/exams/${exam._id}/results-setup`)).data.keys.final.answers[1];
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'rejected', response: 'On review, only B is correct' })).status, 200);
+  assert.equal(await finalQ2(), 'B', 'rejecting undoes the earlier revision');
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'accepted', response: 'Both B and C are correct', revisedAnswer: 'B/C' })).status, 200);
+  assert.equal(await finalQ2(), 'B/C');
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/answer-key/final/publish`)).status, 200);
   const mine = (await call(tok, 'GET', `/applications/${a0}/results-info`)).data;
   assert.equal(mine.objections[0].status, 'accepted');
@@ -829,6 +834,11 @@ test('answer key, paid objections, final key, score upload, normalisation, cut-o
   const { objectionWindow } = await import('../src/services/results.js');
   assert.equal(objectionWindow({ objectionStart: new Date(Date.now() - day), objectionEnd: new Date(Date.now() - 60000) }), false, 'closes at the exact time set');
 
+  assert.equal((await settings({ cutoffs: { GEN: 6, SC: 3 } })).status, 200);
+  assert.equal((await settings({ cutoffs: { GEN: 7, SC: 3 } })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 400, 'cut-off changed since computing');
+  assert.equal((await settings({ cutoffs: { GEN: 6, SC: 3 } })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/compute`)).status, 200);
   assert.equal((await call(null, 'GET', `/public/exams/${exam._id}/merit-list.pdf`)).status, 404);
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 200);
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/scores`, { csv })).status, 400, 'locked after publishing');
