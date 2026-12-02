@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import { STAFF_ROLE_LABELS } from '../lib/types';
 import { useMeta } from '../lib/meta';
 import { useFontSize, useLang } from '../lib/i18n';
 
@@ -20,13 +21,15 @@ export default function Layout() {
         ['/login', 'Login'],
       ]
     : user.role === 'admin'
-      ? [
+      ? ([
           ['/admin', 'Dashboard'],
           ['/admin/exams', 'Advertisements'],
           ['/admin/applications', 'Applications'],
           ['/admin/candidates', 'Candidates'],
-          ['/admin/fees', 'Fees'],
-        ]
+          ['/admin/fees', 'Fees', 'fees'],
+          ['/admin/staff', 'Staff', 'staff'],
+          ['/admin/audit', 'Audit log', 'audit'],
+        ].filter(([, , perm]) => !perm || user.permissions?.includes(perm as never)) as string[][])
       : [
           ['/dashboard', 'Dashboard'],
           ['/profile', 'My Profile'],
@@ -86,7 +89,7 @@ export default function Layout() {
                   {' '}· {t('OTR No.')} <b className="text-white">{user.registrationNo}</b>
                 </>
               )}
-              {user.role === 'admin' && ' · Administrator'}
+              {user.role === 'admin' && ` · ${STAFF_ROLE_LABELS[user.staffRole || 'super']}`}
             </div>
           </div>
         )}

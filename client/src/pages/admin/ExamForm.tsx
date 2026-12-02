@@ -1,3 +1,4 @@
+import { useCan } from '../../lib/auth';
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Field, Spinner } from '../../components/ui';
@@ -98,6 +99,7 @@ const blank: ExamFormState = {
 };
 
 export default function ExamForm() {
+  const can = useCan();
   const { id } = useParams();
   const nav = useNavigate();
   const [f, setF] = useState<ExamFormState | null>(id ? null : blank);
@@ -326,9 +328,11 @@ export default function ExamForm() {
         })}
       </div>
       <div className="flex gap-2">
-        <button className="btn-primary" disabled={busy}>
-          Save
-        </button>
+        {can('exams') && (
+          <button className="btn-primary" disabled={busy}>
+            Save
+          </button>
+        )}
         <button type="button" className="btn-secondary" onClick={() => nav('/admin/exams')}>
           Cancel
         </button>

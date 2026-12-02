@@ -1,3 +1,5 @@
+import { useCan } from '../../lib/auth';
+import AuditTrail from '../../components/AuditTrail';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Badge, Field, Row, Spinner } from '../../components/ui';
@@ -8,6 +10,7 @@ import type { PrintableApp } from '../candidate/Print';
 import type { AdminApplication, Payment } from '../../lib/types';
 
 export default function ApplicationDetail() {
+  const can = useCan();
   const { id } = useParams();
   const [a, setA] = useState<AdminApplication | null>(null);
   const [error, setError] = useState('');
@@ -79,7 +82,7 @@ export default function ApplicationDetail() {
           <Alert kind="success">{msg}</Alert>
           {a.status !== 'draft' && (
             <div className="mt-3 space-y-3">
-              {a.feeStatus === 'pending' && (
+              {can('fees') && a.feeStatus === 'pending' && (
                 <div className="flex gap-2">
                   <input className="input" placeholder="Bank / challan ref." value={payRef} onChange={(e) => setPayRef(e.target.value)} />
                   <button className="btn-success" onClick={() => act(() => api.patch(`/admin/applications/${id}/fee`, { paid: true, paymentRef: payRef }), 'Fee marked paid')}>
@@ -87,12 +90,12 @@ export default function ApplicationDetail() {
                   </button>
                 </div>
               )}
-              {a.feeStatus === 'paid' && a.paymentMode !== 'online' && a.status !== 'verified' && (
+              {can('fees') && a.feeStatus === 'paid' && a.paymentMode !== 'online' && a.status !== 'verified' && (
                 <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/applications/${id}/fee`, { paid: false }), 'Fee reverted to pending')}>
                   Revert fee to pending
                 </button>
               )}
-              {a.status === 'withdrawn' ? (
+              {!can('verify') ? null : a.status === 'withdrawn' ? (
                 <div className="text-sm text-slate-600">The candidate withdrew this application; it cannot be reviewed.</div>
               ) : (
                 <>
@@ -134,7 +137,7 @@ export default function ApplicationDetail() {
             ))}
           </div>
         )}
-        {a.status === 'verified' && (
+        {can('exams') && a.status === 'verified' && (
           <form
             className="card space-y-2"
             onSubmit={(e) => {
@@ -176,12 +179,12 @@ export default function ApplicationDetail() {
                   {p.error ? ` · ${p.error}` : ''}
                 </div>
                 <div className="flex gap-2">
-                  {['created', 'failed'].includes(p.status) && p.provider !== 'demo' && (
+                  {can('fees') && ['created', 'failed'].includes(p.status) && p.provider !== 'demo' && (
                     <button className="btn-secondary btn-sm" onClick={() => act(() => api.post(`/admin/payments/${p._id}/recheck`), 'Status re-checked with the gateway')}>
                       Re-check
                     </button>
                   )}
-                  {p.status === 'paid' && (
+                  {can('fees') && p.status === 'paid' && (
                     <button
                       className="btn-danger btn-sm"
                       onClick={() => {
@@ -216,6 +219,7 @@ export default function ApplicationDetail() {
               ))}
           </div>
         )}
+        <AuditTrail entityId={String(a._id)} reloadKey={msg} />
       </div>
     </div>
   );

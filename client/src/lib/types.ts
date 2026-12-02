@@ -22,10 +22,16 @@ export type FeeStatus = 'not_required' | 'pending' | 'paid';
 export type DocKind = 'photo' | 'signature' | 'thumb' | 'marksheet' | 'certificate';
 export type GatewayCode = 'razorpay' | 'payu' | 'ccavenue' | 'demo';
 
+export type StaffRole = 'super' | 'verifier' | 'accounts';
+export type Permission = 'exams' | 'verify' | 'fees' | 'candidates' | 'staff' | 'audit';
+export const STAFF_ROLE_LABELS: Record<StaffRole, string> = { super: 'Super admin', verifier: 'Verifier', accounts: 'Accounts' };
+
 export interface User {
   id: Id;
   _id?: Id;
   role: 'candidate' | 'admin';
+  staffRole?: StaffRole;
+  permissions?: Permission[];
   registrationNo?: string;
   name: string;
   email: string;
@@ -401,4 +407,18 @@ export interface ImportResult {
   total: number;
   summary: Record<string, number>;
   results: { line: number; challanNo: string; amount: string; bankRef: string; result?: string; applicationNo?: string }[];
+}
+
+export interface AuditEntry {
+  _id: Id;
+  actor?: Id;
+  actorName?: string;
+  actorRole?: string;
+  action: string;
+  entity: string;
+  entityId?: string;
+  summary?: string;
+  changes?: unknown;
+  ip?: string;
+  createdAt: ISODate;
 }

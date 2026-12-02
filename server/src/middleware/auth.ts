@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import type { Role } from '../models/constants.js';
+import { ROLE_PERMISSIONS, ROLES, type Permission, type Role } from '../models/constants.js';
 import { User, type UserDoc } from '../models/User.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -26,6 +26,15 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   if ((payload.pwv || 0) !== passwordVersion(user)) throw new HttpError(401, 'Password changed; please sign in again');
   req.user = user;
   next();
+}
+
+/** Staff-only guard: the signed-in admin's staff role must grant `perm`. */
+export function requirePerm(perm: Permission) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    const staff = req.user?.role === ROLES.ADMIN ? req.user.staff() : undefined;
+    if (!staff || !ROLE_PERMISSIONS[staff].includes(perm)) throw new HttpError(403, 'Your staff role does not allow this action');
+    next();
+  };
 }
 
 export function requireRoles(...roles: Role[]) {

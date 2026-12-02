@@ -30,6 +30,20 @@ Online candidate registration for recruitment examinations, modelled on Gujarat'
 ## Admin
 Dashboard counts, advertisement CRUD (draft → published → closed), application list with filters, search and CSV export. Admins can view full applications and marksheets, mark the fee paid (bank/challan ref.), verify or reject with remarks, assign roll numbers in bulk (verified applications, in confirmation order, centre = preferred centre), edit the centre/reporting time, release call letters, and enable/disable candidate logins.
 
+**Staff roles.** Every admin has a staff role; the server enforces it on each admin API and the web app hides actions the role can't use.
+
+| Role | Can do |
+|---|---|
+| Super admin | Everything: advertisements, roll numbers, centres, candidate logins, staff accounts and the audit log |
+| Verifier | Verify or reject applications |
+| Accounts | Mark fees paid/pending, payment re-check, refunds, bank challan import, fee reports |
+
+All roles can view advertisements, applications and candidates. Admins created before roles existed are super admins. Super admins add staff and change roles under **Staff**; the last active super admin can't be demoted or disabled.
+
+**Audit log.** Each staff change (advertisements, status, roll numbers, reviews, fees, refunds, imports, centres, candidate logins, staff accounts) records who, when, from which IP and the before → after values. Super admins see it under **Audit log** and as a History panel on each application.
+
+**Abuse limits.** `LOGIN_MAX_FAILURES` (default 5) wrong passwords lock the account for `LOGIN_LOCK_MINUTES` (15); a password reset unlocks it. Each mobile/email gets at most `OTP_MAX_PER_HOUR` (5) OTPs per purpose per hour, on top of the resend cooldown.
+
 ## Run locally
 ```bash
 npm run install:all
@@ -38,7 +52,7 @@ npm run seed                               # wipes DB, adds demo data
 npm run dev:server                         # API :5000
 npm run dev:client                         # web :5173 (proxies /api)
 ```
-Demo logins (password `Demo@1234`): `admin@exam.test`, `candidate@exam.test` (complete profile). Create a real admin with `npm --prefix server run create:admin -- you@org.in 'StrongPass1' "Name"`.
+Demo logins (password `Demo@1234`): `admin@exam.test` (super admin), `verifier@exam.test`, `accounts@exam.test`, `candidate@exam.test` (complete profile). Create a real admin with `npm --prefix server run create:admin -- you@org.in 'StrongPass1' "Name" --role=super` (or `verifier` / `accounts`).
 
 Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run build`. The server runs TypeScript directly with `tsx` in development; `npm run build` compiles it to `server/dist` for `npm start`.
 

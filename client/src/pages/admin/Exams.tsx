@@ -1,3 +1,4 @@
+import { useCan } from '../../lib/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui';
@@ -6,6 +7,7 @@ import { fmtDate } from '../../lib/format';
 import type { AdminExam } from '../../lib/types';
 
 export default function Exams() {
+  const can = useCan();
   const [exams, setExams] = useState<AdminExam[] | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -44,9 +46,11 @@ export default function Exams() {
     <div className="card space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="h1">Advertisements</h1>
-        <Link to="/admin/exams/new" className="btn-primary">
-          + New advertisement
-        </Link>
+        {can('exams') && (
+          <Link to="/admin/exams/new" className="btn-primary">
+            + New advertisement
+          </Link>
+        )}
       </div>
       <Alert>{error}</Alert>
       <Alert kind="success">{msg}</Alert>
@@ -89,21 +93,23 @@ export default function Exams() {
                   <td>
                     <div className="flex flex-wrap gap-1">
                       <Link className="btn-secondary btn-sm" to={`/admin/exams/${e._id}`}>
-                        Edit
+                        {can('exams') ? 'Edit' : 'View'}
                       </Link>
-                      {e.status !== 'published' && (
+                      {can('exams') && e.status !== 'published' && (
                         <button className="btn-success btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { status: 'published' }), 'Published')}>
                           Publish
                         </button>
                       )}
-                      {e.status === 'published' && (
+                      {can('exams') && e.status === 'published' && (
                         <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { status: 'closed' }), 'Closed')}>
                           Close
                         </button>
                       )}
-                      <button className="btn-secondary btn-sm" onClick={() => assignRolls(e)}>
-                        Assign roll nos.
-                      </button>
+                      {can('exams') && (
+                        <button className="btn-secondary btn-sm" onClick={() => assignRolls(e)}>
+                          Assign roll nos.
+                        </button>
+                      )}
                       <button
                         className="btn-secondary btn-sm"
                         onClick={() => {
@@ -113,10 +119,12 @@ export default function Exams() {
                       >
                         ⬇ Call letters PDF
                       </button>
-                      <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { callLetterReleased: !e.callLetterReleased }), e.callLetterReleased ? 'Call letters withdrawn' : 'Call letters released')}>
-                        {e.callLetterReleased ? 'Withdraw call letters' : 'Release call letters'}
-                      </button>
-                      {e.applications.total === 0 && (
+                      {can('exams') && (
+                        <button className="btn-secondary btn-sm" onClick={() => act(() => api.patch(`/admin/exams/${e._id}/status`, { callLetterReleased: !e.callLetterReleased }), e.callLetterReleased ? 'Call letters withdrawn' : 'Call letters released')}>
+                          {e.callLetterReleased ? 'Withdraw call letters' : 'Release call letters'}
+                        </button>
+                      )}
+                      {can('exams') && e.applications.total === 0 && (
                         <button className="btn-danger btn-sm" onClick={() => window.confirm('Delete this advertisement?') && act(() => api.delete(`/admin/exams/${e._id}`), 'Deleted')}>
                           Delete
                         </button>

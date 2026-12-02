@@ -1,3 +1,4 @@
+import { useCan } from '../../lib/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import SecureImage from '../../components/SecureImage';
@@ -7,6 +8,7 @@ import { addressText, CATEGORY_LABELS, EDU_LABELS, fmtDate, fullName, GENDER_LAB
 import type { CandidateDetailData } from '../../lib/types';
 
 export default function CandidateDetail() {
+  const can = useCan();
   const { id } = useParams();
   const [d, setD] = useState<CandidateDetailData | null>(null);
   const [error, setError] = useState('');
@@ -46,9 +48,11 @@ export default function CandidateDetail() {
         <div className="min-w-[280px] flex-1">
           <div className="flex items-center justify-between">
             <h1 className="h1">{fullName(p) || d.user.name}</h1>
-            <button className={d.user.status === 'active' ? 'btn-danger btn-sm' : 'btn-success btn-sm'} onClick={toggle}>
-              {d.user.status === 'active' ? 'Disable login' : 'Enable login'}
-            </button>
+            {can('candidates') && (
+              <button className={d.user.status === 'active' ? 'btn-danger btn-sm' : 'btn-success btn-sm'} onClick={toggle}>
+                {d.user.status === 'active' ? 'Disable login' : 'Enable login'}
+              </button>
+            )}
           </div>
           <Row label="OTR No.">{d.user.registrationNo}</Row>
           <Row label="Contact">
