@@ -38,7 +38,12 @@ export async function issueOtp({ purpose, channel, target, sendTo = target }: { 
   const windowStart = inWindow ? existing!.windowStart : new Date();
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   const doc = { purpose, channel, target };
-  await Otp.findOneAndUpdate(doc, { ...doc, codeHash: hash(doc, code), attempts: 0, sentCount, windowStart, expiresAt: new Date(Date.now() + env.otp.ttlMinutes * 60 * 1000) }, { upsert: true, returnDocument: 'after' });
+  // Conditional on the record we counted from, so overlapping requests can't share one quota slot.
+  const busy = () => new HttpError(429, `Please wait ${env.otp.resendSeconds} seconds before requesting a new OTP`);
+  const saved = await Otp.findOneAndUpdate(existing ? { _id: existing._id, updatedAt: existing.get('updatedAt') } : doc, { ...doc, codeHash: hash(doc, code), attempts: 0, sentCount, windowStart, expiresAt: new Date(Date.now() + env.otp.ttlMinutes * 60 * 1000) }, { upsert: !existing, returnDocument: 'after' }).catch((e: { code?: number }) => {
+    throw e?.code === 11000 ? busy() : e;
+  });
+  if (!saved) throw busy();
   const text = `${code} is your OTP for ${PURPOSE_TEXT[purpose]} at ${env.orgName}. Valid for ${env.otp.ttlMinutes} minutes. Do not share it.`;
   if (channel === 'sms') await sendSms({ mobile: sendTo, text, otp: code });
   else await sendMail({ to: sendTo, subject: `OTP for ${PURPOSE_TEXT[purpose]}`, text });
