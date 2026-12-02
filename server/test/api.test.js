@@ -269,6 +269,10 @@ test('online fee payment: demo checkout and Razorpay signature/webhook', async (
     const after = await Application.findById(app._id);
     assert.equal(after.feeStatus, 'paid');
     assert.equal(after.paymentRef, 'pay_T2');
+    const refund = JSON.stringify({ event: 'refund.processed', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2', amount: 40000, amount_refunded: 40000 } } } });
+    const r = await fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': sig(refund, 'whsec_x') }, body: refund });
+    assert.equal(r.status, 200);
+    assert.equal((await Application.findById(app._id)).feeStatus, 'pending', 'full refund makes the fee due again');
   } finally {
     Object.assign(env.razorpay, { keyId: '', keySecret: '', webhookSecret: '' });
   }

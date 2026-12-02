@@ -1,7 +1,8 @@
+import { Application } from '../models/Application.js';
 import { Payment } from '../models/Payment.js';
 import { completePayment, webhookSignatureValid } from '../services/payments.js';
 
-/** Razorpay webhook (needs the raw body). Configure events payment.captured, order.paid, payment.failed. */
+/** Razorpay webhook (needs the raw body). Configure events payment.captured, order.paid, payment.failed, refund.processed. */
 export async function razorpayWebhook(req, res) {
   const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
   if (!webhookSignatureValid(raw, req.get('x-razorpay-signature'))) return res.status(400).json({ error: 'Invalid signature' });
@@ -18,6 +19,14 @@ export async function razorpayWebhook(req, res) {
     else if (event.event === 'payment.failed' && payment.status === 'created') {
       payment.set({ status: 'failed', paymentId: entity.id, error: entity.error_description || 'Payment failed' });
       await payment.save();
+    } else if (event.event === 'refund.processed' && payment.status === 'paid' && payment.paymentId === entity.id && entity.amount_refunded >= entity.amount) {
+      payment.set({ status: 'refunded' });
+      await payment.save();
+      // Fully refunded: the fee is due again (verified applications are left for staff to review).
+      await Application.updateOne(
+        { _id: payment.application, feeStatus: 'paid', paymentMode: 'online', paymentRef: payment.paymentId, status: { $ne: 'verified' } },
+        { feeStatus: 'pending', $unset: { paymentMode: 1, paymentRef: 1, paidAt: 1 } },
+      );
     }
   }
   res.json({ ok: true });

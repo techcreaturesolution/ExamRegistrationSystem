@@ -36,7 +36,7 @@ Checks: `npm run lint`, `npm test` (needs a local MongoDB on 27017), `npm run bu
 ## Payments, OTP, email and SMS
 | Feature | Provider (set in `server/.env`) | Without keys (demo mode) |
 |---|---|---|
-| Online fee payment | Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Set `RAZORPAY_WEBHOOK_SECRET` and point the webhook to `/api/webhooks/razorpay` | Simulated gateway; challan payment still works |
+| Online fee payment | Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Set `RAZORPAY_WEBHOOK_SECRET` and point the webhook to `/api/webhooks/razorpay` (events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`) | Simulated gateway; challan payment still works |
 | OTP at registration (mobile + email) and password reset | SMS: `SMS_PROVIDER=msg91` (DLT flow templates) or `twilio`. Email: as below | OTP is printed in the server log and shown on screen |
 | Email (OTR number, OTP, confirmation, fee receipt) | `SMTP_*`, or `MAIL_PROVIDER=brevo` / `sendgrid` with an API key | Mail is printed in the server log |
 

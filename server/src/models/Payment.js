@@ -11,7 +11,7 @@ const paymentSchema = new mongoose.Schema(
     paymentId: String,
     amount: { type: Number, required: true },
     currency: { type: String, default: 'INR' },
-    status: { type: String, enum: ['created', 'paid', 'failed'], default: 'created' },
+    status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: 'created' },
     error: String,
     paidAt: Date,
   },
