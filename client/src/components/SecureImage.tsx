@@ -2,17 +2,24 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 
 /** Files need the auth header, so fetch as blob and show via an object URL. */
-export default function SecureImage({ id, alt, className = '', placeholder = 'Not uploaded' }) {
-  const [state, setState] = useState({ id: null, url: null, failed: false });
+interface Props {
+  id?: string | null;
+  alt: string;
+  className?: string;
+  placeholder?: string;
+}
+
+export default function SecureImage({ id, alt, className = '', placeholder = 'Not uploaded' }: Props) {
+  const [state, setState] = useState<{ id: string | null; url: string | null; failed: boolean }>({ id: null, url: null, failed: false });
   useEffect(() => {
     if (!id) return undefined;
-    let url;
+    let url: string | undefined;
     let alive = true;
     api
-      .get(`/files/${id}`, { responseType: 'blob' })
+      .get<Blob>(`/files/${id}`, { responseType: 'blob' })
       .then((r) => {
         url = URL.createObjectURL(r.data);
-        if (alive) setState({ id, url, failed: false });
+        if (alive) setState({ id, url: url ?? null, failed: false });
       })
       .catch(() => alive && setState({ id, url: null, failed: true }));
     return () => {

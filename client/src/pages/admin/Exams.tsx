@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
+import type { AdminExam } from '../../lib/types';
 
 export default function Exams() {
-  const [exams, setExams] = useState(null);
+  const [exams, setExams] = useState<AdminExam[] | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const load = useCallback(

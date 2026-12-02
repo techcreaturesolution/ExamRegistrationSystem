@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
+import type { CandidateList } from '../../lib/types';
 
 export default function Candidates() {
   const [q, setQ] = useState('');
   const [query, setQuery] = useState({ q: '', page: 1 });
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<CandidateList | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     api

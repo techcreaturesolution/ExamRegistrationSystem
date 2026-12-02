@@ -4,10 +4,11 @@ import SecureImage from '../../components/SecureImage';
 import { Alert, Badge, Row, Spinner } from '../../components/ui';
 import { api, errorMessage, openFile } from '../../lib/api';
 import { addressText, CATEGORY_LABELS, EDU_LABELS, fmtDate, fullName, GENDER_LABELS, resultText } from '../../lib/format';
+import type { CandidateDetailData } from '../../lib/types';
 
 export default function CandidateDetail() {
   const { id } = useParams();
-  const [d, setD] = useState(null);
+  const [d, setD] = useState<CandidateDetailData | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(
     () =>

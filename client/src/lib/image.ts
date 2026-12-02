@@ -1,12 +1,14 @@
 // Target pixel sizes keep each upload well inside the server's shape/size rules.
-export const TARGETS = {
+export type ImageKind = 'photo' | 'signature' | 'thumb';
+
+export const TARGETS: Record<ImageKind, { w: number; h: number; label: string; hint: string }> = {
   photo: { w: 240, h: 300, label: 'Photograph', hint: 'Recent passport-size colour photo, face clearly visible, light background' },
   signature: { w: 330, h: 110, label: 'Signature', hint: 'Sign with black/blue pen on white paper, crop closely' },
   thumb: { w: 240, h: 280, label: 'Left thumb impression', hint: 'Left thumb impression in blue/black ink on white paper' },
 };
 
-const loadImage = (file) =>
-  new Promise((resolve, reject) => {
+const loadImage = (file: Blob) =>
+  new Promise<{ img: HTMLImageElement; url: string }>((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => resolve({ img, url });
@@ -14,18 +16,18 @@ const loadImage = (file) =>
     img.src = url;
   });
 
-const toBlob = (canvas, q) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
+const toBlob = (canvas: HTMLCanvasElement, q: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
 
-async function encodeUnder(canvas, maxKb) {
+async function encodeUnder(canvas: HTMLCanvasElement, maxKb: number): Promise<Blob | null> {
   for (const q of [0.92, 0.85, 0.75, 0.65, 0.55, 0.45, 0.35, 0.25]) {
     const blob = await toBlob(canvas, q);
-    if (blob.size <= maxKb * 1024) return blob;
+    if (blob && blob.size <= maxKb * 1024) return blob;
   }
   return null;
 }
 
 /** Centre-crops to the target aspect ratio, resizes and JPEG-compresses until under maxKb. */
-export async function prepareImage(file, kind, maxKb) {
+export async function prepareImage(file: File, kind: ImageKind, maxKb: number): Promise<File> {
   const t = TARGETS[kind];
   const { img, url } = await loadImage(file);
   try {
@@ -44,7 +46,7 @@ export async function prepareImage(file, kind, maxKb) {
     const canvas = document.createElement('canvas');
     canvas.width = t.w;
     canvas.height = t.h;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, t.w, t.h);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, t.w, t.h);
@@ -57,7 +59,7 @@ export async function prepareImage(file, kind, maxKb) {
 }
 
 /** Marksheets: PDFs go as-is (must fit the limit); large images are scaled down to fit. */
-export async function prepareMarksheet(file, maxKb) {
+export async function prepareMarksheet(file: File, maxKb: number): Promise<File> {
   if (file.type === 'application/pdf') {
     if (file.size > maxKb * 1024) throw new Error(`PDF must be at most ${maxKb} KB (this one is ${Math.ceil(file.size / 1024)} KB)`);
     return file;
@@ -71,7 +73,7 @@ export async function prepareMarksheet(file, maxKb) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
       const blob = await encodeUnder(canvas, maxKb);
       if (blob) return new File([blob], 'marksheet.jpg', { type: 'image/jpeg' });
     }

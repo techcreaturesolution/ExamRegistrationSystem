@@ -3,11 +3,12 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { CATEGORY_LABELS, fmtDate, inr } from '../../lib/format';
+import type { AdminApplicationList, Exam } from '../../lib/types';
 
 export default function Applications() {
   const [params, setParams] = useSearchParams();
-  const [exams, setExams] = useState([]);
-  const [data, setData] = useState(null);
+  const [exams, setExams] = useState<Exam[]>([]);
+  const [data, setData] = useState<AdminApplicationList | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState(params.get('q') || '');
   const query = params.toString();

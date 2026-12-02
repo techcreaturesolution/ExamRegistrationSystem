@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { fmtDate, inr } from '../../lib/format';
+import type { Application } from '../../lib/types';
 
 export default function Applications() {
-  const [apps, setApps] = useState(null);
+  const [apps, setApps] = useState<Application[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     api

@@ -1,28 +1,38 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { api, TOKEN_KEY } from './api';
+import type { AuthResponse, User } from './types';
 
-const AuthContext = createContext(null);
+interface AuthValue {
+  user: User | null;
+  setUser: Dispatch<SetStateAction<User | null>>;
+  loading: boolean;
+  login: (login: string, password: string) => Promise<User>;
+  logout: () => void;
+  startSession: (data: AuthResponse) => User;
+}
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+const AuthContext = createContext<AuthValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
 
   useEffect(() => {
     if (!localStorage.getItem(TOKEN_KEY)) return;
     api
-      .get('/auth/me')
+      .get<{ user: User }>('/auth/me')
       .then((r) => setUser(r.data.user))
       .catch(() => localStorage.removeItem(TOKEN_KEY))
       .finally(() => setLoading(false));
   }, []);
 
-  const startSession = useCallback((data) => {
+  const startSession = useCallback((data: AuthResponse) => {
     localStorage.setItem(TOKEN_KEY, data.token);
     setUser(data.user);
     return data.user;
   }, []);
 
-  const login = useCallback(async (login, password) => startSession((await api.post('/auth/login', { login, password })).data), [startSession]);
+  const login = useCallback(async (login: string, password: string) => startSession((await api.post<AuthResponse>('/auth/login', { login, password })).data), [startSession]);
 
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
@@ -34,6 +44,8 @@ export function AuthProvider({ children }) {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function useAuth() {
-  return useContext(AuthContext);
+export function useAuth(): AuthValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
 }

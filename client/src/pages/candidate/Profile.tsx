@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ImageUploader, MarksheetUploader } from '../../components/Uploader';
 import { Alert, Empty, Field, Spinner } from '../../components/ui';
@@ -6,6 +6,7 @@ import { api, errorMessage, openFile } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { CATEGORY_LABELS, EDU_LABELS, fmtDate, GENDER_LABELS, isoDate, MARITAL_LABELS, resultText } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
+import type { ProfilePayload } from '../../lib/types';
 
 const TABS = [
   ['personal', '1. Personal details'],
@@ -66,7 +67,7 @@ function PersonalTab({ data, setData }) {
   const [f, setF] = useState(() => ({ ...data.profile.personal, dob: isoDate(data.profile.personal.dob), casteCertificateDate: isoDate(data.profile.personal.casteCertificateDate) }));
   const [st, save] = useSave(setData);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const ok = await save(() => api.put('/profile/personal', f));
     if (ok) setUser({ ...user, name: [f.firstName, f.middleName, f.surname].filter(Boolean).join(' '), dob: f.dob });
@@ -328,7 +329,7 @@ function EducationForm({ initial, onCancel, onSubmit, st }) {
 }
 
 function EducationTab({ data, setData, rules }) {
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [st, save] = useSave(setData);
   const rows = data.profile.education || [];
   async function submit(f) {
@@ -413,7 +414,7 @@ function EducationTab({ data, setData, rules }) {
 const emptyExp = { employer: '', designation: '', employerType: 'private', fromDate: '', toDate: '', currentlyWorking: false, duties: '' };
 
 function ExperienceTab({ data, setData }) {
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [f, setF] = useState(emptyExp);
   const [st, save] = useSave(setData);
   const rows = data.profile.experience || [];
@@ -422,7 +423,7 @@ function ExperienceTab({ data, setData }) {
     setEditing(row?._id || 'new');
     setF(row ? { ...emptyExp, ...row, fromDate: isoDate(row.fromDate), toDate: isoDate(row.toDate) } : emptyExp);
   }
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const ok = await save(() => (editing === 'new' ? api.post('/profile/experience', f) : api.put(`/profile/experience/${editing}`, f)));
     if (ok) setEditing(null);
@@ -539,7 +540,7 @@ function DocumentsTab({ data, setData, rules }) {
 
 export default function Profile() {
   const meta = useMeta();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<ProfilePayload | null>(null);
   const [tab, setTab] = useState('personal');
   const [error, setError] = useState('');
   useEffect(() => {

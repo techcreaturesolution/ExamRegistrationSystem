@@ -6,6 +6,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useMeta } from '../../lib/meta';
 import { addressText, CATEGORY_LABELS, EDU_LABELS, fmtDate, fmtDateTime, fullName, GENDER_LABELS, inr, MARITAL_LABELS, resultText } from '../../lib/format';
+import type { Application } from '../../lib/types';
 
 const yn = (v) => (v ? 'Yes' : 'No');
 
@@ -355,7 +356,7 @@ const SHEETS = { application: ApplicationSheet, challan: ChallanSheet, 'call-let
 export function PrintPage() {
   const { type, id } = useParams();
   const { user } = useAuth();
-  const [app, setApp] = useState(null);
+  const [app, setApp] = useState<Application | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     const url = user.role === 'admin' ? `/admin/applications/${id}` : type === 'call-letter' ? `/applications/${id}/call-letter` : `/applications/${id}`;

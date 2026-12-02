@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Alert, Field, Spinner, Stat } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { CATEGORY_LABELS, fmtDateTime, inr } from '../../lib/format';
+import type { Exam, FeeReport, ImportResult } from '../../lib/types';
 
 const RESULT_LABELS = {
   paid: 'Marked paid',
@@ -39,12 +40,12 @@ function Breakdown({ title, data, labels = {} }) {
 }
 
 export default function Fees() {
-  const [exams, setExams] = useState([]);
+  const [exams, setExams] = useState<Exam[]>([]);
   const [q, setQ] = useState({ exam: '', from: '', to: '' });
-  const [rep, setRep] = useState(null);
+  const [rep, setRep] = useState<FeeReport | null>(null);
   const [error, setError] = useState('');
-  const [file, setFile] = useState(null);
-  const [imp, setImp] = useState(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [imp, setImp] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v)).toString();
   const load = useCallback(

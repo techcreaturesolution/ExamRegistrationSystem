@@ -4,16 +4,17 @@ import { Alert, Badge, Field, Row, Spinner } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CATEGORY_LABELS, EDU_LABELS, fmtDate, inr } from '../lib/format';
+import type { Application, Exam } from '../lib/types';
 
 export default function ExamDetail() {
   const { id } = useParams();
   const { user } = useAuth();
   const nav = useNavigate();
-  const [exam, setExam] = useState(null);
+  const [exam, setExam] = useState<Exam | null>(null);
   const [error, setError] = useState('');
   const [center, setCenter] = useState('');
   const [busy, setBusy] = useState(false);
-  const [existing, setExisting] = useState(null);
+  const [existing, setExisting] = useState<Application | null>(null);
 
   useEffect(() => {
     api

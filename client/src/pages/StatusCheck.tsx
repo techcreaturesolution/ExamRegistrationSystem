@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Alert, Badge, Field, Row } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { fmtDate, inr } from '../lib/format';
+import type { StatusResult } from '../lib/types';
 
 export default function StatusCheck() {
   const [f, setF] = useState({ number: '', dob: '' });
-  const [res, setRes] = useState(null);
+  const [res, setRes] = useState<StatusResult | null>(null);
   const [error, setError] = useState('');
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     setError('');
     setRes(null);

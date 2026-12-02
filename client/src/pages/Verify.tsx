@@ -3,13 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Badge, Field, Row, Spinner } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { CATEGORY_LABELS, fmtDate, inr } from '../lib/format';
+import type { VerifiedDocument } from '../lib/types';
 
 /** Target of the QR code printed on every PDF. */
 export default function Verify() {
   const { code } = useParams();
   const nav = useNavigate();
   const [input, setInput] = useState(code || '');
-  const [result, setResult] = useState({ code: null, res: null, error: '' });
+  const [result, setResult] = useState<{ code: string | null; res: VerifiedDocument | null; error: string }>({ code: null, res: null, error: '' });
   useEffect(() => {
     if (!code) return;
     api

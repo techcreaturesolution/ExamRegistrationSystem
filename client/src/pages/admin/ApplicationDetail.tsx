@@ -4,15 +4,16 @@ import { Alert, Badge, Field, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage, openFile } from '../../lib/api';
 import { EDU_LABELS, fmtDateTime, inr } from '../../lib/format';
 import { ApplicationSheet } from '../candidate/Print';
+import type { Application, Payment } from '../../lib/types';
 
 export default function ApplicationDetail() {
   const { id } = useParams();
-  const [a, setA] = useState(null);
+  const [a, setA] = useState<Application | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [remarks, setRemarks] = useState('');
   const [payRef, setPayRef] = useState('');
-  const [payments, setPayments] = useState([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [center, setCenter] = useState({ examCenter: '', examCenterAddress: '', reportingTime: '' });
   const load = useCallback(
     () =>

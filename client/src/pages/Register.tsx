@@ -1,18 +1,19 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useMeta } from '../lib/meta';
+import type { OtpIssued, User } from '../lib/types';
 
 export default function Register() {
   const { startSession } = useAuth();
   const nav = useNavigate();
   const [f, setF] = useState({ firstName: '', middleName: '', surname: '', email: '', mobile: '', dob: '', password: '', confirm: '' });
   const [error, setError] = useState('');
-  const [done, setDone] = useState(null);
+  const [done, setDone] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
-  const [otp, setOtp] = useState(null);
+  const [otp, setOtp] = useState<OtpIssued[] | null>(null);
   const [codes, setCodes] = useState({ sms: '', email: '' });
   const meta = useMeta();
   const channels = meta?.features?.otpChannels || [];
@@ -35,7 +36,7 @@ export default function Register() {
     }
   }
 
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (f.password !== f.confirm) return setError('Passwords do not match');
     if (channels.length && !otp) return sendOtp();

@@ -4,6 +4,7 @@ import { Alert, Badge, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
+import type { ApplicationDetail, Payment } from '../../lib/types';
 
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve();
@@ -49,12 +50,12 @@ const PDFS = [
 export default function ApplicationView() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<ApplicationDetail | null>(null);
   const [error, setError] = useState('');
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [paidMsg, setPaidMsg] = useState('');
-  const [payments, setPayments] = useState([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [gateway, setGateway] = useState('');
   const [params, setParams] = useSearchParams();
   const returned = RETURN_MSG[params.get('payment')];

@@ -5,10 +5,11 @@ import { Alert, Badge, Empty, Spinner, Stat } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { fmtDate } from '../../lib/format';
+import type { Application, Exam, ProfilePayload } from '../../lib/types';
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<{ profile: ProfilePayload; apps: Application[]; open: Exam[] } | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     Promise.all([api.get('/profile'), api.get('/applications'), api.get('/public/exams?open=1')])

@@ -4,10 +4,11 @@ import { Alert, Badge, Empty, Spinner } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { EDU_LABELS, fmtDate } from '../lib/format';
+import type { Exam } from '../lib/types';
 
 export default function Home() {
   const { user } = useAuth();
-  const [exams, setExams] = useState(null);
+  const [exams, setExams] = useState<Exam[] | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('open');
   useEffect(() => {

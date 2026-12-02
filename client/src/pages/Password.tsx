@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
+import type { OtpIssued } from '../lib/types';
 
 export function ForgotPassword() {
   const nav = useNavigate();
   const [f, setF] = useState({ login: '', dob: '', otp: '', newPassword: '', confirm: '' });
-  const [otp, setOtp] = useState(null);
+  const [otp, setOtp] = useState<OtpIssued | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -28,7 +29,7 @@ export function ForgotPassword() {
       setOtp(r.data.otp);
     });
 
-  function submit(e) {
+  function submit(e: FormEvent) {
     e.preventDefault();
     if (!otp) return sendOtp();
     if (f.newPassword !== f.confirm) return setError('Passwords do not match');

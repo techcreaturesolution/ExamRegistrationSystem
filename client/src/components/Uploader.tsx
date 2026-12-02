@@ -1,16 +1,25 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { api, errorMessage } from '../lib/api';
-import { prepareImage, prepareMarksheet, TARGETS } from '../lib/image';
+import { prepareImage, prepareMarksheet, TARGETS, type ImageKind } from '../lib/image';
+import type { DocMeta, DocKind, ProfilePayload, UploadRule } from '../lib/types';
 import SecureImage from './SecureImage';
 
 /** Photo / signature / thumb uploader: auto crop + resize + compress in the browser, then POST. */
-export function ImageUploader({ kind, docId, meta, rules, onSaved }) {
+interface ImageProps {
+  kind: ImageKind;
+  docId?: string | null;
+  meta?: DocMeta | null;
+  rules?: Partial<Record<DocKind, UploadRule>> | null;
+  onSaved: (data: ProfilePayload) => void;
+}
+
+export function ImageUploader({ kind, docId, meta, rules, onSaved }: ImageProps) {
   const t = TARGETS[kind];
   const maxKb = rules?.[kind]?.maxKb || 50;
-  const input = useRef(null);
+  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function pick(e) {
+  async function pick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -20,9 +29,9 @@ export function ImageUploader({ kind, docId, meta, rules, onSaved }) {
       const prepared = await prepareImage(file, kind, maxKb);
       const fd = new FormData();
       fd.append('file', prepared);
-      onSaved((await api.post(`/profile/documents/${kind}`, fd)).data);
+      onSaved((await api.post<ProfilePayload>(`/profile/documents/${kind}`, fd)).data);
     } catch (err) {
-      setError(err.response ? errorMessage(err) : err.message);
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -49,12 +58,19 @@ export function ImageUploader({ kind, docId, meta, rules, onSaved }) {
   );
 }
 
-export function MarksheetUploader({ educationId, docMeta, rules, onSaved }) {
-  const input = useRef(null);
+interface MarksheetProps {
+  educationId: string;
+  docMeta?: DocMeta | null;
+  rules?: Partial<Record<DocKind, UploadRule>> | null;
+  onSaved: (data: ProfilePayload) => void;
+}
+
+export function MarksheetUploader({ educationId, docMeta, rules, onSaved }: MarksheetProps) {
+  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const maxKb = rules?.marksheet?.maxKb || 500;
-  async function pick(e) {
+  async function pick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -64,9 +80,9 @@ export function MarksheetUploader({ educationId, docMeta, rules, onSaved }) {
       const prepared = await prepareMarksheet(file, maxKb);
       const fd = new FormData();
       fd.append('file', prepared);
-      onSaved((await api.post(`/profile/documents/marksheet?educationId=${educationId}`, fd)).data);
+      onSaved((await api.post<ProfilePayload>(`/profile/documents/marksheet?educationId=${educationId}`, fd)).data);
     } catch (err) {
-      setError(err.response ? errorMessage(err) : err.message);
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }

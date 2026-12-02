@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { Alert, Badge, Empty, Spinner, Stat } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { inr } from '../../lib/format';
+import type { AdminStats } from '../../lib/types';
 
 export default function Dashboard() {
-  const [s, setS] = useState(null);
+  const [s, setS] = useState<AdminStats | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     api
