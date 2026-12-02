@@ -162,6 +162,8 @@ r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
   const used = new Set(holders.map((a) => a.rollNo));
   const pending = await Application.find({ exam: exam._id, status: 'verified', rollNo: { $exists: false }, ...(exam.consentRequired ? { 'consent.given': true } : {}) }).sort({ confirmedAt: 1 });
   const centres = await examCentres(exam);
+  // Centres exist for this exam but all are deactivated: hold roll numbers rather than fall back to city names.
+  if (!centres.length && (await Center.exists(exam.examCenters.length ? { city: { $in: exam.examCenters } } : {}))) throw new HttpError(400, 'Every exam centre for this advertisement is deactivated; activate one before assigning roll numbers');
   let n = body.startFrom;
   let assigned = 0;
   let overflow = 0;
