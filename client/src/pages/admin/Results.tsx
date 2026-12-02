@@ -214,6 +214,7 @@ export default function Results() {
               min={0}
               value={String(s.questionCount)}
               onChange={num("questionCount")}
+              disabled={locked}
             />
           </Field>
           <Field label="Marks per correct answer">
@@ -224,6 +225,7 @@ export default function Results() {
               min={0}
               value={String(s.marksPerQuestion)}
               onChange={num("marksPerQuestion")}
+              disabled={locked}
             />
           </Field>
           <Field label="Negative marks per wrong answer">
@@ -234,6 +236,7 @@ export default function Results() {
               min={0}
               value={String(s.negativeMarks)}
               onChange={num("negativeMarks")}
+              disabled={locked}
             />
           </Field>
           <Field label="Normalisation" hint="Z-score equalises shifts">
@@ -241,6 +244,7 @@ export default function Results() {
               className="input"
               value={String(s.normalisation)}
               onChange={(e) => setS({ ...s, normalisation: e.target.value })}
+              disabled={locked}
             >
               <option value="none">None (single shift)</option>
               <option value="zscore">Z-score across shifts</option>
@@ -298,6 +302,7 @@ export default function Results() {
                         (s[k] as Record<string, unknown>)?.[c] ?? "",
                       )}
                       onChange={perCat(k, c)}
+                      disabled={locked && k === "cutoffs"}
                     />
                   </td>
                 ))}
@@ -331,7 +336,9 @@ export default function Results() {
                       ? new Date(String(s.objectionEnd))
                       : "",
                   }),
-                "Settings saved",
+                locked
+                  ? "Objection and vacancy settings saved"
+                  : "Settings saved",
               )
             }
           >
@@ -349,7 +356,7 @@ export default function Results() {
           <span className="text-sm">× vacancies</span>
           <button
             className="btn-secondary btn-sm"
-            disabled={busy || !d.results.ranked}
+            disabled={busy || locked || !d.results.ranked}
             onClick={() =>
               act(async () => {
                 const r = await api.get(
@@ -678,8 +685,9 @@ export default function Results() {
         {upload && (
           <Alert kind={upload.errorCount ? "warn" : "info"}>
             {upload.valid} valid row(s)
-            {upload.saved ? `, ${upload.saved} saved` : " (not saved yet)"};{" "}
-            {upload.errorCount} error(s).
+            {upload.saved
+              ? `, ${upload.saved} saved`
+              : " (not saved yet)"}; {upload.errorCount} error(s).
             {upload.errors.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-xs">
                 {upload.errors.slice(0, 20).map((x) => (
