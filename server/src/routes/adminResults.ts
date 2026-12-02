@@ -179,8 +179,10 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
   const at = (n: string) => cols.indexOf(n);
   const [iRoll, iScore, iResp, iShift, iAbsent] = [at('rollno'), at('score'), at('responses'), at('shift'), at('absent')];
   if (iRoll < 0 || (iScore < 0 && iResp < 0 && iAbsent < 0)) throw new HttpError(400, 'CSV needs a rollNo column and a score or responses column (optional: shift, absent)');
-  const apps = await Application.find({ exam: exam._id, rollNo: { $in: rows.map((x) => x[iRoll]?.trim().toUpperCase()).filter(Boolean) } }).select('rollNo category snapshot.personal snapshot.user').lean();
-  const byRoll = new Map(apps.map((a) => [a.rollNo, a]));
+  const typed = rows.map((x) => x[iRoll]?.trim()).filter(Boolean) as string[];
+  const apps = await Application.find({ exam: exam._id, rollNo: { $in: [...new Set([...typed, ...typed.map((t) => t.toUpperCase())])] } }).select('rollNo category snapshot.personal snapshot.user').lean();
+  // Match roll numbers case-insensitively but store them exactly as issued.
+  const byRoll = new Map(apps.map((a) => [String(a.rollNo).toUpperCase(), a]));
   const errors: string[] = [];
   const ops = [];
   const seen = new Set<string>();
@@ -216,7 +218,7 @@ r.post('/exams/:id/scores', perm, async (req, res) => {
     const p: any = (app as any).snapshot?.personal || {};
     const set = {
       exam: exam._id,
-      rollNo: roll,
+      rollNo: app.rollNo,
       name: [p.surname, p.firstName, p.middleName].filter(Boolean).join(' ') || (app as { snapshot?: { user?: { name?: string } } }).snapshot?.user?.name,
       category: app.category,
       female: p.gender === 'female',
