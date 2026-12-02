@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Application } from '../models/Application.js';
 import { APP_STATUS, CATEGORIES, EDU_LEVELS, EXAM_STATUS, FEE_STATUS, ROLES, QUESTION_TYPES } from '../models/constants.js';
@@ -165,22 +166,41 @@ r.post('/exams/:id/roll-numbers', requirePerm('exams'), async (req, res) => {
   let assigned = 0;
   let overflow = 0;
   let unallocated = 0;
+  const isDup = (e: unknown) => (e as { code?: number }).code === 11000;
   for (const app of pending) {
-    if (centres.length && !app.center) {
-      const seat = await reserveSeat(exam._id, preferenceOrder(centres, app.preferredCenter));
-      if (!seat) {
-        unallocated += 1;
-        continue;
+    const seat = centres.length && !app.center ? await reserveSeat(exam._id, preferenceOrder(centres, app.preferredCenter)) : null;
+    if (centres.length && !app.center && !seat) {
+      unallocated += 1;
+      continue;
+    }
+    if (seat) app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
+    // Only save if no overlapping batch has taken this application; retry on a roll number another batch just used.
+    app.$where = { status: 'verified', rollNo: { $exists: false }, center: seat ? null : (app.center ?? null) };
+    let saved = false;
+    for (;;) {
+      while (used.has(`${body.prefix}${n}`)) n += 1;
+      app.rollNo = `${body.prefix}${n}`;
+      used.add(app.rollNo);
+      try {
+        await app.save();
+        saved = true;
+        break;
+      } catch (e) {
+        if (isDup(e)) continue;
+        if (!(e instanceof mongoose.Error.DocumentNotFoundError)) {
+          if (seat) await releaseSeat(exam._id, seat.center._id);
+          throw e;
+        }
+        used.delete(app.rollNo);
+        break;
       }
-      app.set(seatFields(seat.center, seat.seatNo, app.preferredCenter));
+    }
+    if (!saved) {
+      if (seat) await releaseSeat(exam._id, seat.center._id);
+      continue;
     }
     if (app.centerOverflow) overflow += 1;
-    while (used.has(`${body.prefix}${n}`)) n += 1;
-    app.rollNo = `${body.prefix}${n}`;
-    used.add(app.rollNo);
-    app.examCenter ||= app.preferredCenter || exam.examCenters[0] || '';
-    if (body.reportingTime || exam.reportingTime) app.reportingTime = body.reportingTime || exam.reportingTime;
-    await app.save();
     assigned += 1;
     n += 1;
   }
@@ -241,6 +261,18 @@ r.get('/applications/:id', async (req, res) => {
   res.json({ application: app });
 });
 
+// save() with $where throws DocumentNotFoundError when another request changed the application first.
+const changed = (e: unknown): never => {
+  if (e instanceof mongoose.Error.DocumentNotFoundError) throw new HttpError(409, 'This application changed in another window. Reload and try again.');
+  throw e;
+};
+
+// Saves only if status and fee are as read, so a review and a fee change racing each other can't both win.
+const saveIfUnchanged = (app: { $where?: Record<string, unknown>; save: () => Promise<unknown> }, before: { status?: unknown; feeStatus?: unknown }) => {
+  app.$where = { status: before.status, feeStatus: before.feeStatus };
+  return app.save().catch(changed);
+};
+
 r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   const body = z.object({ decision: z.enum(['verified', 'rejected', 'confirmed']), remarks: z.string().trim().max(500).optional().default(''), corrections: z.number().int().min(0).optional() }).parse(req.body);
   const app = await Application.findById(req.params.id);
@@ -257,7 +289,8 @@ r.patch('/applications/:id/review', requirePerm('verify'), async (req, res) => {
   app.verifiedBy = req.user._id;
   const seat = body.decision !== 'verified' ? app.center : undefined;
   if (body.decision !== 'verified') app.set({ rollNo: undefined, ...(seat ? noSeat : {}) });
-  await app.save();
+  app.$where = { status: before.status, feeStatus: before.feeStatus, center: before.center ?? null };
+  await app.save().catch(changed);
   if (seat) await releaseSeat(app.exam as never, seat);
   await audit(req, { action: 'application.review', entity: 'application', entityId: app._id, summary: `${app.applicationNo} ${body.decision}`, changes: diff(before, app.toObject(), ['status', 'remarks', 'rollNo']) });
   res.json({ application: app });
@@ -276,7 +309,7 @@ r.patch('/applications/:id/fee', requirePerm('fees'), async (req, res) => {
   app.paymentRef = body.paid ? body.paymentRef : undefined;
   app.paymentMode = body.paid ? 'challan' : undefined;
   app.paidAt = body.paid ? body.paidAt || new Date() : undefined;
-  await app.save();
+  await saveIfUnchanged(app, before);
   await audit(req, { action: body.paid ? 'fee.mark_paid' : 'fee.revert', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['feeStatus', 'paymentRef', 'paymentMode', 'paidAt']) });
   res.json({ application: app });
 });
@@ -300,7 +333,13 @@ r.patch('/applications/:id/center', requirePerm('exams'), async (req, res) => {
     app.set({ ...noSeat, examCenter: body.examCenter, examCenterAddress: body.examCenterAddress });
   }
   if (body.reportingTime) app.reportingTime = body.reportingTime;
-  await app.save();
+  app.$where = { status: before.status, center: old ?? null };
+  try {
+    await app.save();
+  } catch (e) {
+    if (app.center && String(old) !== String(app.center)) await releaseSeat(app.exam as never, app.center);
+    changed(e);
+  }
   if (old && String(old) !== String(app.center)) await releaseSeat(app.exam as never, old);
   await audit(req, { action: 'application.center', entity: 'application', entityId: app._id, summary: app.applicationNo, changes: diff(before, app.toObject(), ['examCenter', 'examCenterAddress', 'seatNo', 'reportingTime']) });
   res.json({ application: app });

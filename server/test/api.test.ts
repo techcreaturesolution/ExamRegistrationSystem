@@ -552,6 +552,7 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
 test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   if (skip) return t.skip('MongoDB not available');
   const { env } = await import('../src/config/env.js');
+  const { User } = await import('../src/models/User.js');
   const adm = await login(ADMIN_EMAIL);
   const ver = await login(VERIFIER_EMAIL);
   const acc = await login(ACCOUNTS_EMAIL);
@@ -583,6 +584,14 @@ test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   assert.equal(created.status, 201, JSON.stringify(created.data));
   const staffId = created.data.user.id;
   assert.equal((await call(adm, 'POST', '/admin/staff', { name: 'Dup', email: 'ver2@exam.test', staffRole: 'verifier', password: 'Staff@1234' })).status, 409);
+  // Two super admins demoting each other at once still leave one super admin.
+  const sup2 = (await call(adm, 'POST', '/admin/staff', { name: 'Super Two', email: 'sup2@exam.test', staffRole: 'super', password: 'Super@1234' })).data.user.id;
+  const adminId = (await call(adm, 'GET', '/auth/me')).data.user.id;
+  const adm2 = await login('sup2@exam.test', 'Super@1234');
+  await Promise.all([call(adm, 'PATCH', `/admin/staff/${sup2}`, { staffRole: 'verifier' }), call(adm2, 'PATCH', `/admin/staff/${adminId}`, { staffRole: 'verifier' })]);
+  const supers = (await User.find({ role: 'admin', status: 'active', $or: [{ staffRole: 'super' }, { staffRole: { $exists: false } }] }).lean()).map((u) => String(u._id));
+  assert.ok(supers.length >= 1, 'a super admin remains');
+  if (!supers.includes(adminId)) await call(adm2, 'PATCH', `/admin/staff/${adminId}`, { staffRole: 'super' });
   const self = (await call(adm, 'GET', '/auth/me')).data.user.id;
   assert.equal((await call(adm, 'PATCH', `/admin/staff/${self}`, { staffRole: 'verifier' })).status, 400, 'cannot demote self');
   assert.equal((await call(adm, 'PATCH', `/admin/staff/${staffId}`, { staffRole: 'accounts' })).data.user.staffRole, 'accounts');
@@ -602,6 +611,13 @@ test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 423);
   await mongoose.connection.collection('users').updateOne({ email: 'ver2@exam.test' }, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
   assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 200);
+  // Parallel guesses can't exceed the limit; a staff password reset unlocks.
+  const burst = await Promise.all(Array.from({ length: env.login.maxFailures * 2 }, () => call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'wrong-pass' })));
+  assert.equal(burst.filter((x) => x.status === 401).length, env.login.maxFailures);
+  assert.equal(burst.filter((x) => x.status === 423).length, env.login.maxFailures);
+  assert.equal((await call(adm, 'PATCH', `/admin/staff/${staffId}`, { password: 'Fresh@1234' })).status, 200);
+  assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Fresh@1234' })).status, 200);
+  assert.equal((await call(adm, 'POST', '/admin/staff', { name: 'Dup Mobile', email: 'dupm@exam.test', mobile: '9876543210', staffRole: 'verifier', password: 'Staff@1234' })).status, 409);
 
   // OTP hourly cap per target
   const saved = { resend: env.otp.resendSeconds, cap: env.otp.maxPerHour };
@@ -701,6 +717,29 @@ test('centre master, capacity-aware seats with overflow, centre change, hall tic
   assert.equal((await call(tok, 'POST', `/applications/${id}/center`, { city: 'Nearby' })).status, 400, 'hall tickets released');
   const logs = (await call(adm, 'GET', '/admin/audit?entity=centre')).data.logs;
   assert.ok(logs.some((l: Json) => l.action === 'centre.update' && l.changes?.capacity?.to === 3));
+
+  // Deactivate/Activate sends only `active` and must keep the other fields.
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { order: 7 })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: false })).status, 200);
+  const toggled = (await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: true })).data.centre;
+  assert.deepEqual([toggled.address, toggled.order, toggled.capacity, toggled.active], ['Main Road', 7, 1, true]);
+
+  // Two overlapping roll-number batches: every application gets one seat and one roll number, and seat counts match.
+  for (let i = 5; i < 8; i += 1) {
+    const u = new User({ role: 'candidate', name: `Seat Cand ${i}`, email: `seat${i}@example.com`, mobile: `98000000${10 + i}` });
+    await u.setPassword('SeatPass123');
+    await u.save();
+    await Application.create({ user: u._id, exam: exam._id, applicationNo: `SEAT${i}`, confirmationNo: `SEATC${i}`, status: 'verified', category: 'GEN', preferredCenter: 'Nearby', feeStatus: 'paid', confirmedAt: new Date(), snapshot: { personal: { surname: 'Cand', firstName: `Seat${i}`, dob: new Date('1999-01-01') }, user: { name: `Seat Cand ${i}` }, documents: {} } });
+  }
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { capacity: 10 })).status, 200);
+  const batches = await Promise.all([1, 2].map(() => call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, { prefix: 'S', startFrom: 1 })));
+  assert.ok(batches.every((b) => b.status === 200), JSON.stringify(batches.map((b) => b.data)));
+  assert.equal(batches[0].data.assigned + batches[1].data.assigned, 4, 'candidate 4 and the three new ones, once each');
+  const all = await Application.find({ exam: exam._id }).lean();
+  assert.ok(all.every((a) => a.rollNo && a.center));
+  assert.equal(new Set(all.map((a) => a.rollNo)).size, all.length);
+  const seats = (await call(adm, 'GET', `/admin/exams/${exam._id}/seating`)).data.centres;
+  for (const c of seats) assert.equal(c.used, all.filter((a) => String(a.center) === String(c._id)).length, `seat count at ${c.code}`);
 });
 
 test('answer key, paid objections, final key, score upload, normalisation, cut-offs, merit list and result lookup', async (t) => {

@@ -22,6 +22,7 @@ r.get('/staff', requirePerm('staff'), async (_req, res) => {
 r.post('/staff', requirePerm('staff'), async (req, res) => {
   const body = z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), mobile: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number').optional().or(z.literal('')), staffRole: z.enum(STAFF_ROLES), password }).parse(req.body);
   if (await User.exists({ email: body.email })) throw new HttpError(409, 'An account with this email already exists');
+  if (body.mobile && (await User.exists({ mobile: body.mobile }))) throw new HttpError(409, 'An account with this mobile number already exists');
   const user = new User({ role: ROLES.ADMIN, staffRole: body.staffRole, name: body.name, email: body.email, mobile: body.mobile || undefined });
   await user.setPassword(body.password);
   user.passwordChangedAt = new Date();
@@ -47,8 +48,15 @@ r.patch('/staff/:id', requirePerm('staff'), async (req, res) => {
   if (body.password) {
     await user.setPassword(body.password);
     user.passwordChangedAt = new Date();
+    user.failedLogins = 0;
+    user.lockedUntil = undefined;
   }
   await user.save();
+  // Two concurrent demotions can each see another super admin; undo this one if none is left.
+  if (losingSuper && !(await User.exists({ role: ROLES.ADMIN, status: 'active', $or: [{ staffRole: 'super' }, { staffRole: { $exists: false } }] }))) {
+    await User.updateOne({ _id: user._id }, { staffRole: before.staffRole, status: before.status });
+    throw new HttpError(400, 'At least one active super admin is required');
+  }
   const changes = diff(before, { staffRole: user.staff(), status: user.status }, ['staffRole', 'status']);
   await audit(req, { action: 'staff.update', entity: 'user', entityId: user._id, summary: `${user.email}${body.password ? ' (password reset)' : ''}`, changes });
   res.json({ user: user.toSafe() });

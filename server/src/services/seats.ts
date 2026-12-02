@@ -22,13 +22,16 @@ export function preferenceOrder(centres: CenterDoc[], city?: string | null): Cen
 /** Takes the first free seat in `centres` (in order); null when all are full. */
 export async function reserveSeat(exam: Id, centres: CenterDoc[]): Promise<{ center: CenterDoc; seatNo: number } | null> {
   for (const c of centres) {
-    if (c.capacity <= 0) continue;
+    // Re-read so capacity changes made during a long batch apply at once.
+    const fresh = await Center.findOne({ _id: c._id, active: true }).select('capacity').lean();
+    const capacity = fresh?.capacity ?? 0;
+    if (capacity <= 0) continue;
     try {
       await SeatLoad.updateOne({ exam, center: c._id }, { $setOnInsert: { used: 0, nextSeat: 0 } }, { upsert: true });
     } catch (e) {
       if ((e as { code?: number }).code !== 11000) throw e;
     }
-    const load = await SeatLoad.findOneAndUpdate({ exam, center: c._id, used: { $lt: c.capacity } }, { $inc: { used: 1, nextSeat: 1 } }, { returnDocument: 'after' });
+    const load = await SeatLoad.findOneAndUpdate({ exam, center: c._id, used: { $lt: capacity } }, { $inc: { used: 1, nextSeat: 1 } }, { returnDocument: 'after' });
     if (load) return { center: c, seatNo: load.nextSeat };
   }
   return null;
