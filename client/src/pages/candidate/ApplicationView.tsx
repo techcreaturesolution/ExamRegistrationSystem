@@ -4,6 +4,7 @@ import { Alert, Badge, Row, Spinner } from '../../components/ui';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
+import { ApplicationChoices, missingChoices, type Choices } from '../../components/ApplicationChoices';
 import type { ApplicationDetail, GatewayCode, Payment } from '../../lib/types';
 
 interface RazorpayResponse {
@@ -87,6 +88,9 @@ export default function ApplicationView() {
   const [paidMsg, setPaidMsg] = useState('');
   const [payments, setPayments] = useState<Payment[]>([]);
   const [gateway, setGateway] = useState('');
+  const [corr, setCorr] = useState<Choices | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const [okMsg, setOkMsg] = useState('');
   const [params, setParams] = useSearchParams();
   const returned = RETURN_MSG[params.get('payment') ?? ''];
   const meta = useMeta();
@@ -154,6 +158,16 @@ export default function ApplicationView() {
   if (!data) return error ? <Alert>{error}</Alert> : <Spinner />;
   const { application: a, live } = data;
   const exam = a.exam;
+  const missing = missingChoices(exam, a);
+  const eod = (d?: string) => (d ? new Date(new Date(d).setHours(23, 59, 59, 999)) : null);
+  const now = new Date();
+  const correctionUntil = eod(exam.correctionEnd || exam.applyEnd);
+  const canCorrect = a.status === 'confirmed' && correctionUntil !== null && now <= correctionUntil && now >= new Date(exam.applyStart);
+  const canWithdraw = ['confirmed', 'verified'].includes(a.status) && !exam.callLetterReleased && (!exam.examDate || now <= new Date(exam.examDate));
+  const consentUntil = eod(exam.consentEnd);
+  const canConsent = exam.consentRequired && ['confirmed', 'verified'].includes(a.status) && a.feeStatus !== 'pending' && !a.rollNo && (!consentUntil || now <= consentUntil);
+  const lateNow = a.feeStatus === 'pending' && exam.lateFee > 0 && !a.lateFee && exam.feeLastDate && now > (eod(exam.feeLastDate) as Date) && exam.lateFeeLastDate && now <= (eod(exam.lateFeeLastDate) as Date);
+  const choose = (patch: Choices) => act(async () => (await api.patch(`/applications/${id}`, patch), load()));
   const canConfirm = a.status === 'draft' && live?.gaps.length === 0 && live?.eligibility.eligible && exam.status === 'published' && new Date(exam.applyEnd) >= new Date();
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -172,13 +186,19 @@ export default function ApplicationView() {
               <span className="font-mono">{a.applicationNo}</span>
             </Row>
             <Row label="Confirmation No.">{a.confirmationNo ? <span className="font-mono text-lg font-bold text-brand-700">{a.confirmationNo}</span> : 'Not confirmed yet'}</Row>
+            {(a.postName || exam.posts?.length > 0) && <Row label="Post">{a.postName}</Row>}
             <Row label="Preferred centre">{a.preferredCenter}</Row>
+            {exam.mediums?.length > 0 && <Row label="Exam medium">{a.medium}</Row>}
+            {exam.consentRequired && a.status !== 'draft' && <Row label="Exam consent">{a.consent?.at ? `${a.consent.given ? 'Will appear' : 'Will not appear'} (${fmtDateTime(a.consent.at)})` : `Not given${exam.consentEnd ? `, due by ${fmtDate(exam.consentEnd)}` : ''}`}</Row>}
+            {a.corrections ? <Row label="Corrected">{`${a.corrections} time(s), last on ${fmtDateTime(a.correctedAt)}`}</Row> : null}
+            {a.withdrawnAt && <Row label="Withdrawn on">{`${fmtDateTime(a.withdrawnAt)}: ${a.withdrawReason || ''}`}</Row>}
             {a.confirmedAt && <Row label="Confirmed on">{fmtDateTime(a.confirmedAt)}</Row>}
           </div>
           <div>
             <Row label="Fee">
               {inr(live?.eligibility.fee ?? a.feeAmount)} {a.status !== 'draft' && <Badge status={a.feeStatus} />}
             </Row>
+            {a.lateFee ? <Row label="Late fee (included)">{inr(a.lateFee)}</Row> : null}
             {a.challanNo && <Row label="Challan No.">{a.challanNo}</Row>}
             {a.paymentRef && (
               <Row label="Payment ref.">
@@ -194,6 +214,7 @@ export default function ApplicationView() {
 
       <Alert>{error}</Alert>
       <Alert kind="success">{paidMsg}</Alert>
+      <Alert kind="success">{okMsg}</Alert>
       {returned && (
         <div className="flex items-start gap-2">
           <div className="flex-1">
@@ -224,17 +245,8 @@ export default function ApplicationView() {
               </Link>
             </Alert>
           )}
-          {exam.examCenters?.length > 0 && (
-            <label className="block max-w-xs">
-              <span className="label">Preferred exam centre</span>
-              <select className="input" value={a.preferredCenter || ''} onChange={(e) => act(async () => (await api.patch(`/applications/${id}`, { preferredCenter: e.target.value }), load()))}>
-                <option value="">Select</option>
-                {exam.examCenters.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-          )}
+          <ApplicationChoices exam={exam} value={a} onChange={choose} disabled={busy} />
+          {missing.length > 0 && <Alert kind="warn">Still needed: {missing.join('; ')}</Alert>}
           <p className="text-sm text-slate-600">
             Check your{' '}
             <Link to="/profile" className="link">
@@ -246,7 +258,7 @@ export default function ApplicationView() {
             <input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I declare that all information given in the application is true and correct. If any information is found false, my candidature may be cancelled.
           </label>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-success" disabled={!canConfirm || !agree || busy || (exam.examCenters?.length > 0 && !a.preferredCenter)} onClick={() => act(async () => (await api.post(`/applications/${id}/confirm`), load()))}>
+            <button className="btn-success" disabled={!canConfirm || !agree || busy || missing.length > 0} onClick={() => act(async () => (await api.post(`/applications/${id}/confirm`), load()))}>
               Confirm application
             </button>
             <button
@@ -266,11 +278,93 @@ export default function ApplicationView() {
         </div>
       )}
 
+      {canCorrect && (
+        <div className="card space-y-3">
+          <div className="h2">Correct application</div>
+          <p className="text-sm text-slate-600">
+            Corrections are open until <b>{fmtDate(exam.correctionEnd || exam.applyEnd)}</b>. Update your{' '}
+            <Link to="/profile" className="link">
+              profile
+            </Link>{' '}
+            first if personal, address or education details are wrong; submitting a correction copies your current profile into this application and keeps the same confirmation number.
+          </p>
+          {corr ? (
+            <>
+              <ApplicationChoices exam={exam} value={corr} onChange={(p) => setCorr({ ...corr, ...p })} disabled={busy} />
+              <div className="flex gap-2">
+                <button
+                  className="btn-primary"
+                  disabled={busy || missingChoices(exam, corr).length > 0}
+                  onClick={() =>
+                    act(async () => {
+                      await api.post(`/applications/${id}/correct`, corr);
+                      setCorr(null);
+                      setOkMsg('Application corrected. Print the updated application form.');
+                      await load();
+                    })
+                  }
+                >
+                  Submit correction
+                </button>
+                <button className="btn-secondary" onClick={() => setCorr(null)}>
+                  Cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <button className="btn-secondary" onClick={() => setCorr({ preferredCenter: a.preferredCenter || '', postCode: a.postCode || '', medium: a.medium || '', answers: { ...(a.answers || {}) } })}>
+              Correct application
+            </button>
+          )}
+        </div>
+      )}
+
+      {canConsent && (
+        <div className="card space-y-3">
+          <div className="h2">Exam consent</div>
+          <p className="text-sm text-slate-600">
+            Confirm whether you will appear for the exam{consentUntil ? ` by ${fmtDate(exam.consentEnd)}` : ''}. Roll numbers and call letters are issued only to candidates who say they will appear.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-success" disabled={busy} onClick={() => act(async () => (await api.post(`/applications/${id}/consent`, { given: true }), setOkMsg('Consent recorded.'), load()))}>
+              I will appear for the exam
+            </button>
+            <button className="btn-secondary" disabled={busy} onClick={() => act(async () => (await api.post(`/applications/${id}/consent`, { given: false }), setOkMsg('Recorded: you will not appear.'), load()))}>
+              I will not appear
+            </button>
+          </div>
+        </div>
+      )}
+
+      {canWithdraw && (
+        <details className="card">
+          <summary className="cursor-pointer font-semibold text-rose-700">Withdraw candidature</summary>
+          <div className="mt-3 space-y-2">
+            <p className="text-sm text-slate-600">Withdrawal is final: you cannot re-apply for this advertisement, and fees paid are not refunded unless the advertisement says so.</p>
+            <input className="input" placeholder="Reason for withdrawal" aria-label="Reason for withdrawal" value={withdrawReason} onChange={(e) => setWithdrawReason(e.target.value)} maxLength={300} />
+            <button
+              className="btn-danger"
+              disabled={busy || withdrawReason.trim().length < 3}
+              onClick={() =>
+                window.confirm('Withdraw your candidature for this advertisement? This cannot be undone.') &&
+                act(async () => {
+                  await api.post(`/applications/${id}/withdraw`, { reason: withdrawReason });
+                  setOkMsg('Your candidature is withdrawn.');
+                  await load();
+                })
+              }
+            >
+              Withdraw candidature
+            </button>
+          </div>
+        </details>
+      )}
+
       {a.status !== 'draft' && (
         <div className="card space-y-3">
           <div className="h2">Print / download</div>
           <div className="flex flex-wrap gap-2">
-            {PDFS.filter(([k]) => (k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'call-letter' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
+            {PDFS.filter(([k]) => (a.status === 'withdrawn' && k !== 'application' && k !== 'receipt' ? false : k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'call-letter' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
               <button key={k} className="btn-secondary" disabled={busy} onClick={() => act(() => downloadFile(`/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`))}>
                 ⬇ {label} (PDF)
               </button>
@@ -280,7 +374,7 @@ export default function ApplicationView() {
             <Link className="btn-primary" to={`/print/application/${a._id}`}>
               Print application
             </Link>
-            {a.feeStatus !== 'not_required' && (
+            {a.feeStatus !== 'not_required' && a.status !== 'withdrawn' && (
               <Link className="btn-secondary" to={`/print/challan/${a._id}`}>
                 Print fee challan
               </Link>
@@ -291,7 +385,8 @@ export default function ApplicationView() {
               </Link>
             )}
           </div>
-          {a.feeStatus === 'pending' && a.status !== 'rejected' && (
+          {lateNow && <Alert kind="warn">The fee last date is over. A late fee of {inr(exam.lateFee)} will be added when you pay or print the challan (until {fmtDate(exam.lateFeeLastDate)}).</Alert>}
+          {a.feeStatus === 'pending' && a.status !== 'rejected' && a.status !== 'withdrawn' && (
             <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
               <div className="text-sm">
                 Fee of <b>{inr(a.feeAmount)}</b> is due{exam.feeLastDate ? ` by ${fmtDate(exam.feeLastDate)}` : ''}. Pay online (UPI, card, net banking), or print the challan and pay at the bank / post office. The application is verified after the fee is received.

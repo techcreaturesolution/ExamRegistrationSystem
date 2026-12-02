@@ -52,6 +52,8 @@ r.post('/', async (req, res) => {
 
 r.get('/:id', async (req, res) => {
   const app = await ownApplication(req);
+  // Printing the challan in the late-fee window fixes the late fee on the application, as the PDF challan does.
+  if (req.query.challan && ['confirmed', 'verified'].includes(app.status)) await applyLateFee(app);
   let live;
   if (app.status === 'draft') {
     const profile = await loadProfile(req.user._id);

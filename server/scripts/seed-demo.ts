@@ -56,6 +56,19 @@ export async function seedDemo() {
   await Exam.create([
     { advtNo: 'GSSSB/202627/101', title: 'Junior Clerk (Class-3) Recruitment', department: 'Revenue Department', postName: 'Junior Clerk', totalPosts: 1200, description: 'Competitive written examination for Junior Clerk posts in various district offices.', applyStart: new Date(now - 5 * day), applyEnd: new Date(now + 25 * day), feeLastDate: new Date(now + 28 * day), examDate: new Date(now + 60 * day), fee: { GEN: 500, SC: 0, ST: 0, SEBC: 400, EWS: 400 }, ageMin: 18, ageMax: 33, ageRelaxation: relax, minQualification: 'HSC', minPercentage: 0, examCenters: ['Ahmedabad', 'Gandhinagar', 'Vadodara', 'Surat', 'Rajkot'], status: 'published' },
     { advtNo: 'GPSC/202627/12', title: 'Statistical Assistant (Class-3)', department: 'General Administration Department', postName: 'Statistical Assistant', totalPosts: 85, description: 'Graduates with Mathematics / Statistics.', applyStart: new Date(now - 2 * day), applyEnd: new Date(now + 15 * day), fee: { GEN: 300, SC: 0, ST: 0, SEBC: 300, EWS: 300 }, ageMin: 20, ageMax: 35, ageRelaxation: relax, minQualification: 'GRADUATION', minPercentage: 50, examCenters: ['Ahmedabad', 'Rajkot'], status: 'published' },
+    {
+      advtNo: 'GSSSB/202627/115', title: 'Office Assistant & Data Entry Operator (Class-3)', department: 'General Administration Department', postName: 'Office Assistant', totalPosts: 450,
+      description: 'Choose one post. Answer the advertisement-specific questions on the application form.',
+      applyStart: new Date(now - 3 * day), applyEnd: new Date(now + 20 * day), feeLastDate: new Date(now + 22 * day), lateFee: 100, lateFeeLastDate: new Date(now + 30 * day), examDate: new Date(now + 50 * day),
+      fee: { GEN: 500, SC: 0, ST: 0, SEBC: 250, EWS: 250 }, ageMin: 18, ageMax: 35, ageRelaxation: { ...relax, widow: 5, govtEmployee: 5 }, minQualification: 'HSC', examCenters: ['Ahmedabad', 'Surat', 'Rajkot'],
+      posts: [{ code: 'OA', name: 'Office Assistant', vacancies: 300 }, { code: 'DEO', name: 'Data Entry Operator', vacancies: 150 }],
+      questions: [
+        { key: 'ccc', label: 'Have you passed the CCC / CCC+ computer exam?', type: 'yesno', required: true },
+        { key: 'gujarati_typing', label: 'Gujarati typing speed (words per minute)', type: 'number', required: false },
+        { key: 'home_district', label: 'Home district', type: 'select', options: ['Ahmedabad', 'Surat', 'Rajkot', 'Vadodara', 'Other'], required: true },
+      ],
+      mediums: ['Gujarati', 'English'], consentRequired: true, consentEnd: new Date(now + 40 * day), status: 'published',
+    },
     { advtNo: 'POLICE/202526/7', title: 'Lok Rakshak Recruitment 2025', department: 'Home Department', postName: 'Lok Rakshak', totalPosts: 6000, applyStart: new Date(now - 90 * day), applyEnd: new Date(now - 30 * day), fee: { GEN: 100, SC: 0, ST: 0, SEBC: 100, EWS: 100 }, ageMin: 18, ageMax: 33, ageRelaxation: relax, minQualification: 'HSC', examCenters: ['Ahmedabad'], status: 'closed' },
   ]);
   return { admin, candidate: cand };

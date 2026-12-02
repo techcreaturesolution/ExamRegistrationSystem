@@ -15,6 +15,18 @@ Online candidate registration for recruitment examinations, modelled on Gujarat'
 4. **Confirm**: locks a snapshot of the profile and files, and issues an 8-digit confirmation number. Fee is by category (PwD/female exemption optional).
 5. **Print**: A4 application form with photo/sign/thumb, 3-part fee challan, and call letter once roll numbers are released. **Status check** works without login (application/confirmation no. + DOB).
 
+## Application forms (OJAS-style)
+
+- **Posts and extra questions:** an advertisement can list several posts (the candidate picks one) and its own questions (yes/no, text, number or list), shown on the application form and printed on it.
+- **Gujarat details:** SEBC non-creamy-layer certificate, widow, government employee and sportsperson, with age relaxation for widows and government employees. Aadhaar is checked (12 digits, Verhoeff check digit); only the last 4 digits are stored, plus a keyed hash so one Aadhaar has one OTR. "Certificates valid from" rejects older caste/EWS/NCL certificates.
+- **Correction window:** confirmed (not yet verified) applications can be corrected until "Corrections allowed until" (default: last date to apply). The current profile is copied in again; the confirmation number stays.
+- **Withdrawal:** candidates can withdraw a confirmed application until call letters are released.
+- **Late fee:** after the fee last date and until the late-fee last date, the late fee is added once when the candidate pays online or prints the challan.
+- **Exam medium and consent:** candidates pick an exam medium; with consent required, they confirm before the consent date that they will appear, and roll numbers go only to those who did.
+- **Lost numbers:** `/recover` sends a lost OTR, confirmation or roll number to the registered mobile and email.
+- **CAPTCHA:** image code on login, registration, password reset, status check and lookups (`CAPTCHA_ENABLED`).
+- **Accessibility:** ગુજરાતી / English switch for the menus and public pages, and A- / A / A+ text size.
+
 ## Admin
 Dashboard counts, advertisement CRUD (draft → published → closed), application list with filters, search and CSV export. Admins can view full applications and marksheets, mark the fee paid (bank/challan ref.), verify or reject with remarks, assign roll numbers in bulk (verified applications, in confirmation order, centre = preferred centre), edit the centre/reporting time, release call letters, and enable/disable candidate logins.
 

@@ -365,7 +365,7 @@ export function PrintPage() {
   const [app, setApp] = useState<Application | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    const url = user?.role === 'admin' ? `/admin/applications/${id}` : type === 'call-letter' ? `/applications/${id}/call-letter` : `/applications/${id}`;
+    const url = user?.role === 'admin' ? `/admin/applications/${id}` : type === 'call-letter' ? `/applications/${id}/call-letter` : type === 'challan' ? `/applications/${id}?challan=1` : `/applications/${id}`;
     api
       .get(url)
       .then((r) => setApp(r.data.application))

@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Captcha, emptyCaptcha } from '../components/Captcha';
 import { Alert, Field } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -16,6 +17,8 @@ export default function Register() {
   const [otp, setOtp] = useState<OtpIssued[] | null>(null);
   const [codes, setCodes] = useState({ sms: '', email: '' });
   const meta = useMeta();
+  const [cap, setCap] = useState(emptyCaptcha);
+  const [capKey, setCapKey] = useState(0);
   const channels = meta?.features?.otpChannels || [];
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setF({ ...f, [k]: e.target.value });
@@ -26,12 +29,13 @@ export default function Register() {
     setBusy(true);
     setError('');
     try {
-      const r = await api.post('/auth/register/send-otp', { email: f.email, mobile: f.mobile });
+      const r = await api.post('/auth/register/send-otp', { email: f.email, mobile: f.mobile, ...cap });
       setOtp(r.data.otp);
       setCodes({ sms: '', email: '' });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      setCapKey((k) => k + 1);
       setBusy(false);
     }
   }
@@ -44,11 +48,12 @@ export default function Register() {
     setError('');
     try {
       const { confirm: _c, ...body } = f;
-      const r = await api.post('/auth/register', { ...body, mobileOtp: codes.sms || undefined, emailOtp: codes.email || undefined });
+      const r = await api.post('/auth/register', { ...body, mobileOtp: codes.sms || undefined, emailOtp: codes.email || undefined, ...cap });
       startSession(r.data);
       setDone(r.data.user);
     } catch (err) {
       setError(errorMessage(err));
+      setCapKey((k) => k + 1);
     } finally {
       setBusy(false);
     }
@@ -110,11 +115,12 @@ export default function Register() {
               </Field>
             ))}
           </div>
-          <button type="button" className="link text-sm" onClick={sendOtp} disabled={busy}>
+          <button type="button" className="link text-sm" onClick={() => setOtp(null)} disabled={busy}>
             Resend OTP
           </button>
         </div>
       )}
+      {(!otp || !channels.length) && <Captcha value={cap} onChange={setCap} reloadKey={capKey} />}
       <div className="flex items-center gap-3">
         <button className="btn-primary" disabled={busy}>
           {busy ? 'Please wait…' : channels.length && !otp ? 'Send OTP' : 'Verify & register'}
