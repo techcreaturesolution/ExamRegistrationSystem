@@ -20,7 +20,7 @@ export function assertPayable(app) {
   if (app.status === 'draft') throw new HttpError(400, 'Confirm the application before paying the fee');
   if (app.status === 'rejected') throw new HttpError(400, 'Application is rejected');
   if (app.feeStatus !== 'pending') throw new HttpError(400, app.feeStatus === 'paid' ? 'Fee is already paid' : 'No fee is due on this application');
-  const last = app.exam?.feeLastDate;
+  const last = app.exam?.feeLastDate || app.exam?.applyEnd;
   if (last && new Date() > new Date(new Date(last).setUTCHours(23, 59, 59, 999))) throw new HttpError(400, 'Last date for fee payment is over');
 }
 
