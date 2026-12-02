@@ -273,6 +273,9 @@ test('online fee payment: demo checkout and Razorpay signature/webhook', async (
     const r = await fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': sig(refund, 'whsec_x') }, body: refund });
     assert.equal(r.status, 200);
     assert.equal((await Application.findById(app._id)).feeStatus, 'pending', 'full refund makes the fee due again');
+    const late = JSON.stringify({ event: 'order.paid', payload: { payment: { entity: { id: 'pay_T2', order_id: 'order_T2' } } } });
+    await fetch(`${base}/webhooks/razorpay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': sig(late, 'whsec_x') }, body: late });
+    assert.equal((await Application.findById(app._id)).feeStatus, 'pending', 'late paid event does not undo a refund');
   } finally {
     Object.assign(env.razorpay, { keyId: '', keySecret: '', webhookSecret: '' });
   }

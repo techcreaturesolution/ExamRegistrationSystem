@@ -49,6 +49,7 @@ export async function createOrder(app) {
 
 /** Marks the payment and its application paid; safe to call twice (checkout callback + webhook). */
 export async function completePayment(payment, paymentId) {
+  if (payment.status === 'refunded') return Application.findById(payment.application).populate('exam');
   if (payment.status !== 'paid') {
     payment.set({ status: 'paid', paymentId, paidAt: new Date() });
     await payment.save();
