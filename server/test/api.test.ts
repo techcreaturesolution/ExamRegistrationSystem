@@ -601,6 +601,13 @@ test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
   assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 423);
   await mongoose.connection.collection('users').updateOne({ email: 'ver2@exam.test' }, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
   assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Staff@1234' })).status, 200);
+  // Parallel guesses can't exceed the limit; a staff password reset unlocks.
+  const burst = await Promise.all(Array.from({ length: env.login.maxFailures * 2 }, () => call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'wrong-pass' })));
+  assert.equal(burst.filter((x) => x.status === 401).length, env.login.maxFailures);
+  assert.equal(burst.filter((x) => x.status === 423).length, env.login.maxFailures);
+  assert.equal((await call(adm, 'PATCH', `/admin/staff/${staffId}`, { password: 'Fresh@1234' })).status, 200);
+  assert.equal((await call(null, 'POST', '/auth/login', { login: 'ver2@exam.test', password: 'Fresh@1234' })).status, 200);
+  assert.equal((await call(adm, 'POST', '/admin/staff', { name: 'Dup Mobile', email: 'dupm@exam.test', mobile: '9876543210', staffRole: 'verifier', password: 'Staff@1234' })).status, 409);
 
   // OTP hourly cap per target
   const saved = { resend: env.otp.resendSeconds, cap: env.otp.maxPerHour };
