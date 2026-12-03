@@ -9,6 +9,8 @@ import { Document } from '../src/models/Document.js';
 import { Exam } from '../src/models/Exam.js';
 import { Profile } from '../src/models/Profile.js';
 import { AuditLog } from '../src/models/AuditLog.js';
+import { Center } from '../src/models/Center.js';
+import { SeatLoad } from '../src/models/SeatLoad.js';
 import { User } from '../src/models/User.js';
 import { newRegistrationNo } from '../src/routes/auth.js';
 import { inspectUpload } from '../src/services/files.js';
@@ -29,7 +31,15 @@ async function saveDoc(owner: Types.ObjectId, kind: keyof typeof demoImages) {
 
 /** Wipes and recreates demo data: 3 staff (super, verifier, accounts), 1 candidate with a complete profile, 3 advertisements. */
 export async function seedDemo() {
-  await Promise.all([User.deleteMany({}), Profile.deleteMany({}), Document.deleteMany({}), Exam.deleteMany({}), Application.deleteMany({}), Counter.deleteMany({}), AuditLog.deleteMany({})]);
+  await Promise.all([User.deleteMany({}), Profile.deleteMany({}), Document.deleteMany({}), Exam.deleteMany({}), Application.deleteMany({}), Counter.deleteMany({}), AuditLog.deleteMany({}), Center.deleteMany({}), SeatLoad.deleteMany({})]);
+  await Center.create([
+    { code: 'AMD01', name: 'Government Polytechnic', address: 'Ambawadi', city: 'Ahmedabad', district: 'Ahmedabad', capacity: 300, order: 1 },
+    { code: 'AMD02', name: 'L.D. College of Engineering', address: 'Navrangpura', city: 'Ahmedabad', district: 'Ahmedabad', capacity: 240, order: 2 },
+    { code: 'GNR01', name: 'Government Engineering College', address: 'Sector 28', city: 'Gandhinagar', district: 'Gandhinagar', capacity: 200, order: 1 },
+    { code: 'BRD01', name: 'M.S. University Exam Hall', address: 'Pratapgunj', city: 'Vadodara', district: 'Vadodara', capacity: 250, order: 1 },
+    { code: 'SRT01', name: 'Sardar Vallabhbhai NIT', address: 'Ichchhanath', city: 'Surat', district: 'Surat', capacity: 250, order: 1 },
+    { code: 'RJT01', name: 'Government Engineering College', address: 'Kalawad Road', city: 'Rajkot', district: 'Rajkot', capacity: 200, order: 1 },
+  ]);
   const admin = new User({ role: ROLES.ADMIN, staffRole: 'super', name: 'Recruitment Admin', email: ADMIN_EMAIL, mobile: '9000000001' });
   await admin.setPassword(DEMO_PASSWORD);
   await admin.save();
@@ -62,7 +72,7 @@ export async function seedDemo() {
   const now = Date.now();
   const relax = { GEN: 0, SC: 5, ST: 5, SEBC: 5, EWS: 0, female: 5, pwd: 10, exServiceman: 5 };
   await Exam.create([
-    { advtNo: 'GSSSB/202627/101', title: 'Junior Clerk (Class-3) Recruitment', department: 'Revenue Department', postName: 'Junior Clerk', totalPosts: 1200, description: 'Competitive written examination for Junior Clerk posts in various district offices.', applyStart: new Date(now - 5 * day), applyEnd: new Date(now + 25 * day), feeLastDate: new Date(now + 28 * day), examDate: new Date(now + 60 * day), fee: { GEN: 500, SC: 0, ST: 0, SEBC: 400, EWS: 400 }, ageMin: 18, ageMax: 33, ageRelaxation: relax, minQualification: 'HSC', minPercentage: 0, examCenters: ['Ahmedabad', 'Gandhinagar', 'Vadodara', 'Surat', 'Rajkot'], status: 'published' },
+    { advtNo: 'GSSSB/202627/101', title: 'Junior Clerk (Class-3) Recruitment', department: 'Revenue Department', postName: 'Junior Clerk', totalPosts: 1200, description: 'Competitive written examination for Junior Clerk posts in various district offices.', applyStart: new Date(now - 5 * day), applyEnd: new Date(now + 25 * day), feeLastDate: new Date(now + 28 * day), examDate: new Date(now + 60 * day), fee: { GEN: 500, SC: 0, ST: 0, SEBC: 400, EWS: 400 }, ageMin: 18, ageMax: 33, ageRelaxation: relax, minQualification: 'HSC', minPercentage: 0, examCenters: ['Ahmedabad', 'Gandhinagar', 'Vadodara', 'Surat', 'Rajkot'], centerChangeStart: new Date(now - day), centerChangeEnd: new Date(now + 30 * day), examTime: '11:00 AM to 1:00 PM', reportingTime: '09:30 AM', gateCloseTime: '10:30 AM', status: 'published' },
     { advtNo: 'GPSC/202627/12', title: 'Statistical Assistant (Class-3)', department: 'General Administration Department', postName: 'Statistical Assistant', totalPosts: 85, description: 'Graduates with Mathematics / Statistics.', applyStart: new Date(now - 2 * day), applyEnd: new Date(now + 15 * day), fee: { GEN: 300, SC: 0, ST: 0, SEBC: 300, EWS: 300 }, ageMin: 20, ageMax: 35, ageRelaxation: relax, minQualification: 'GRADUATION', minPercentage: 50, examCenters: ['Ahmedabad', 'Rajkot'], status: 'published' },
     {
       advtNo: 'GSSSB/202627/115', title: 'Office Assistant & Data Entry Operator (Class-3)', department: 'General Administration Department', postName: 'Office Assistant', totalPosts: 450,

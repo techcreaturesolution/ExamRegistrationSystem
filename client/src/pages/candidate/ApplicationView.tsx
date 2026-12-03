@@ -1,3 +1,4 @@
+import CentreChange from '../../components/CentreChange';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Row, Spinner } from '../../components/ui';
@@ -5,64 +6,9 @@ import { api, downloadFile, errorMessage } from '../../lib/api';
 import { fmtDate, fmtDateTime, inr } from '../../lib/format';
 import { useMeta } from '../../lib/meta';
 import { ApplicationChoices, missingChoices, type Choices } from '../../components/ApplicationChoices';
-import type { ApplicationDetail, GatewayCode, Payment } from '../../lib/types';
-
-interface RazorpayResponse {
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-}
-interface RazorpayInstance {
-  on: (event: 'payment.failed', cb: (r: { error?: { description?: string } }) => void) => void;
-  open: () => void;
-}
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
-  }
-}
-
-interface CheckoutOrder {
-  provider: GatewayCode;
-  orderId: string;
-  amount: number;
-  currency: string;
-  name?: string;
-  description?: string;
-  keyId?: string;
-  prefill?: Record<string, string | undefined>;
-  redirect?: RedirectForm | null;
-}
-interface RedirectForm {
-  url: string;
-  fields: Record<string, string>;
-}
-
-function loadRazorpay(): Promise<void> {
-  if (window.Razorpay) return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('Could not load the payment gateway. Check your internet connection.'));
-    document.body.appendChild(s);
-  });
-}
-
-/** PayU / CCAvenue: the browser posts a signed form to the gateway's hosted page. */
-function submitRedirect({ url, fields }: RedirectForm) {
-  const f = document.createElement('form');
-  f.method = 'POST';
-  f.action = url;
-  for (const [k, v] of Object.entries(fields)) {
-    const i = document.createElement('input');
-    i.type = 'hidden';
-    i.name = k;
-    i.value = v ?? '';
-    f.appendChild(i);
-  }
-  document.body.appendChild(f);
-  f.submit();
-}
+import { runCheckout, type CheckoutOrder } from '../../lib/checkout';
+import ResultsPanel from '../../components/ResultsPanel';
+import type { ApplicationDetail, Payment } from '../../lib/types';
 
 const RETURN_MSG: Record<string, ['success' | 'error' | 'warn', string]> = {
   success: ['success', 'Fee paid successfully. A receipt has been sent to your email / mobile.'],
@@ -76,7 +22,7 @@ const PDFS = [
   ['application', 'Application form'],
   ['challan', 'Fee challan'],
   ['receipt', 'Fee receipt'],
-  ['call-letter', 'Call letter'],
+  ['hall-ticket', 'Hall ticket'],
 ];
 
 export default function ApplicationView() {
@@ -125,34 +71,10 @@ export default function ApplicationView() {
 
   async function payOnline() {
     const { data: o } = await api.post<CheckoutOrder>(`/applications/${id}/payment/order`, { provider: gateway || gateways[0]?.code });
-    if (o.redirect) return submitRedirect(o.redirect);
-    const verify = async (body: { paymentId?: string; signature?: string }) => {
+    await runCheckout(o, async (body) => {
       await api.post(`/applications/${id}/payment/verify`, { orderId: o.orderId, ...body });
       setPaidMsg('Fee paid successfully. A receipt has been sent to your email / mobile.');
       await load();
-    };
-    if (o.provider === 'demo') {
-      if (window.confirm(`Demo payment gateway (no Razorpay keys configured).\n\nPay ${inr(o.amount / 100)} for ${o.description}?`)) await verify({});
-      return;
-    }
-    await loadRazorpay();
-    const Razorpay = window.Razorpay;
-    if (!Razorpay) throw new Error('Could not load the payment gateway.');
-    await new Promise<void>((resolve, reject) => {
-      const rzp = new Razorpay({
-        key: o.keyId,
-        order_id: o.orderId,
-        amount: o.amount,
-        currency: o.currency,
-        name: o.name,
-        description: o.description,
-        prefill: o.prefill,
-        theme: { color: '#1d4ed8' },
-        handler: (r: RazorpayResponse) => verify({ paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject),
-        modal: { ondismiss: () => resolve() },
-      });
-      rzp.on('payment.failed', (r) => reject(new Error(r.error?.description || 'Payment failed')));
-      rzp.open();
     });
   }
 
@@ -208,6 +130,7 @@ export default function ApplicationView() {
               </Row>
             )}
             {a.rollNo && exam.callLetterReleased && <Row label="Roll No.">{a.rollNo}</Row>}
+            {a.rollNo && exam.callLetterReleased && a.examCenter && <Row label="Exam centre">{`${a.examCenter}${a.seatNo ? `, seat ${a.seatNo}` : ''}${a.examCenterAddress ? ` – ${a.examCenterAddress}` : ''}`}</Row>}
             {a.remarks && <Row label="Remarks">{a.remarks}</Row>}
           </div>
         </div>
@@ -337,6 +260,8 @@ export default function ApplicationView() {
         </div>
       )}
 
+      {a.status === 'verified' && a.rollNo && <ResultsPanel appId={String(a._id)} exam={exam} gateway={gateway || gateways[0]?.code} />}
+      {exam.centerChangeStart && ['confirmed', 'verified'].includes(a.status) && <CentreChange appId={String(a._id)} current={a.preferredCenter} examCenter={a.examCenter} overflow={a.centerOverflow} onChanged={load} />}
       {canWithdraw && (
         <details className="card">
           <summary className="cursor-pointer font-semibold text-rose-700">Withdraw candidature</summary>
@@ -365,7 +290,7 @@ export default function ApplicationView() {
         <div className="card space-y-3">
           <div className="h2">Print / download</div>
           <div className="flex flex-wrap gap-2">
-            {PDFS.filter(([k]) => (a.status === 'withdrawn' && k !== 'application' && k !== 'receipt' ? false : k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'call-letter' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
+            {PDFS.filter(([k]) => (a.status === 'withdrawn' && k !== 'application' && k !== 'receipt' ? false : k === 'challan' ? a.feeStatus !== 'not_required' : k === 'receipt' ? a.feeStatus === 'paid' : k === 'hall-ticket' ? a.status === 'verified' && a.rollNo && exam.callLetterReleased : true)).map(([k, label]) => (
               <button key={k} className="btn-secondary" disabled={busy} onClick={() => act(() => downloadFile(`/applications/${a._id}/pdf/${k}`, `${k}-${a.applicationNo}.pdf`))}>
                 ⬇ {label} (PDF)
               </button>
@@ -382,7 +307,7 @@ export default function ApplicationView() {
             )}
             {a.status === 'verified' && a.rollNo && exam.callLetterReleased && (
               <Link className="btn-success" to={`/print/call-letter/${a._id}`}>
-                Download call letter
+                Print call letter
               </Link>
             )}
           </div>

@@ -12,6 +12,10 @@ import AdminDashboard from './pages/admin/Dashboard';
 import AdminExamForm from './pages/admin/ExamForm';
 import AdminExams from './pages/admin/Exams';
 import AdminFees from './pages/admin/Fees';
+import AdminCentres from './pages/admin/Centres';
+import AdminSeating from './pages/admin/Seating';
+import AdminResults from './pages/admin/Results';
+import Results from './pages/Results';
 import AdminStaff from './pages/admin/Staff';
 import AdminAudit from './pages/admin/Audit';
 import ApplicationView from './pages/candidate/ApplicationView';
@@ -47,6 +51,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/status" element={<StatusCheck />} />
+        <Route path="/results" element={<Results />} />
         <Route path="/recover" element={<Recover />} />
         <Route path="/verify/:code?" element={<Verify />} />
 
@@ -62,6 +67,9 @@ export default function App() {
         <Route path="/admin/exams/:id" element={<Guard role="admin"><AdminExamForm /></Guard>} />
         <Route path="/admin/applications" element={<Guard role="admin"><AdminApplications /></Guard>} />
         <Route path="/admin/applications/:id" element={<Guard role="admin"><AdminApplicationDetail /></Guard>} />
+        <Route path="/admin/centres" element={<Guard role="admin"><AdminCentres /></Guard>} />
+        <Route path="/admin/exams/:id/seating" element={<Guard role="admin"><AdminSeating /></Guard>} />
+        <Route path="/admin/exams/:id/results" element={<Guard role="admin"><AdminResults /></Guard>} />
         <Route path="/admin/fees" element={<Guard role="admin"><AdminFees /></Guard>} />
         <Route path="/admin/staff" element={<Guard role="admin"><AdminStaff /></Guard>} />
         <Route path="/admin/audit" element={<Guard role="admin"><AdminAudit /></Guard>} />

@@ -40,6 +40,8 @@ export function createApp() {
   app.post('/api/webhooks/razorpay', express.raw({ type: '*/*', limit: '1mb' }), razorpayWebhook);
   app.use('/api/payments', gatewayReturnRoutes);
   app.use(express.json({ limit: '1mb' }));
+  // Signed download links carry their token in ?t=; keep it out of the logs.
+  morgan.token('url', (req: express.Request) => (req.originalUrl || req.url || '').replace(/([?&]t=)[^&]*/g, '$1***'));
   if (env.nodeEnv !== 'test') app.use(morgan('dev'));
 
   const api = express.Router();

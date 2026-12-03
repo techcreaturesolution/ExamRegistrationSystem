@@ -32,6 +32,12 @@ const examSchema = new mongoose.Schema(
     minPercentage: { type: Number, default: 0 },
     domicileRequired: { type: Boolean, default: false },
     examCenters: [String],
+    // Candidates may change their centre city in this window (before hall tickets are released).
+    centerChangeStart: Date,
+    centerChangeEnd: Date,
+    examTime: String,
+    reportingTime: String,
+    gateCloseTime: String,
     posts: [postSchema],
     questions: [questionSchema],
     mediums: [String],
@@ -48,6 +54,20 @@ const examSchema = new mongoose.Schema(
     notificationUrl: String,
     status: { type: String, enum: EXAM_STATUS, default: 'draft', index: true },
     callLetterReleased: { type: Boolean, default: false },
+    // Answer key, objections and result.
+    questionCount: { type: Number, default: 0, min: 0 },
+    marksPerQuestion: { type: Number, default: 1, min: 0 },
+    negativeMarks: { type: Number, default: 0, min: 0 },
+    objectionStart: Date,
+    objectionEnd: Date,
+    objectionFee: { type: Number, default: 0, min: 0 },
+    normalisation: { type: String, enum: ['none', 'zscore'], default: 'none' },
+    // Minimum score per category; 0 for a reserved category means the GEN cut-off applies.
+    cutoffs: { type: feeSchema, default: () => ({}) },
+    // Category-wise vacancies, used to suggest cut-offs.
+    vacancies: { type: feeSchema, default: () => ({}) },
+    resultPublished: { type: Boolean, default: false },
+    resultPublishedAt: Date,
   },
   {
     timestamps: true,

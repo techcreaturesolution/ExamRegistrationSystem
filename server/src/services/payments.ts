@@ -1,11 +1,14 @@
+import type { Types } from 'mongoose';
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
+import { AnswerKey } from '../models/AnswerKey.js';
 import { Application, type ApplicationDoc } from '../models/Application.js';
 import type { ExamDoc } from '../models/Exam.js';
+import { Objection } from '../models/Objection.js';
 import { Payment, type PaymentDoc } from '../models/Payment.js';
 import { User, type UserDoc } from '../models/User.js';
 import { HttpError } from '../utils/httpError.js';
-import { GATEWAYS, razorpay, safeEqual, type GatewayCode, type ProviderCode, type RedirectForm } from './gateways.js';
+import { GATEWAYS, razorpay, safeEqual, type GatewayCode, type PayingApp, type ProviderCode, type RedirectForm } from './gateways.js';
 import { notify } from './notify.js';
 
 export const razorpayEnabled = () => razorpay.enabled();
@@ -51,23 +54,27 @@ export async function applyLateFee(app: AppWithExam): Promise<void> {
   app.set({ feeAmount: app.feeAmount + lateFee, lateFee });
 }
 
-export async function createOrder(app: ApplicationDoc | AppWithExam, requested?: string): Promise<PaymentDoc> {
+/** Order for the application fee, or (with `objections`) for answer-key objection fees. */
+export async function createOrder(app: ApplicationDoc | AppWithExam, requested?: string, forObjections?: { amount: number; ids: Types.ObjectId[] }): Promise<PaymentDoc> {
   const gateways = enabledGateways();
   if (!gateways.length) throw new HttpError(503, 'Online payment is not available. Pay with the printed challan.');
   const provider = (requested || gateways[0]) as ProviderCode;
   if (!gateways.includes(provider)) throw new HttpError(400, 'This payment method is not available');
   // One open order per application and gateway, so reopening checkout cannot double-charge.
-  const open = await Payment.findOne({ application: app._id, provider, status: 'created', amount: app.feeAmount }).sort({ createdAt: -1 });
+  const amount = forObjections ? forObjections.amount : app.feeAmount;
+  const purpose = forObjections ? 'objection' : 'fee';
+  const ids = (forObjections?.ids || []).map(String).sort();
+  const open = (await Payment.find({ application: app._id, provider, status: 'created', amount, purpose }).sort({ createdAt: -1 })).find((p) => !forObjections || (p.objections || []).map(String).sort().join() === ids.join());
   if (open) return open;
   let orderId: string;
-  if (provider === 'razorpay') orderId = await razorpay.createOrder(app);
+  if (provider === 'razorpay') orderId = await razorpay.createOrder({ _id: app._id, applicationNo: app.applicationNo, confirmationNo: app.confirmationNo, feeAmount: amount });
   else if (provider === 'demo') orderId = `demo_order_${crypto.randomBytes(8).toString('hex')}`;
   else orderId = `ERS${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`.toUpperCase(); // PayU txnid / CCAvenue order_id (<= 25 chars)
-  return Payment.create({ application: app._id, user: app.user, provider, orderId, amount: app.feeAmount });
+  return Payment.create({ application: app._id, user: app.user, provider, orderId, amount, purpose, objections: forObjections?.ids });
 }
 
 /** Browser redirect form for PayU / CCAvenue. */
-export function redirectCheckout(payment: PaymentDoc, app: ApplicationDoc | AppWithExam, user: UserDoc): RedirectForm | undefined {
+export function redirectCheckout(payment: PaymentDoc, app: PayingApp, user: UserDoc): RedirectForm | undefined {
   if (payment.provider === 'demo') return undefined;
   return GATEWAYS[payment.provider].checkout?.(payment, app, user);
 }
@@ -93,7 +100,8 @@ export async function recheckPayment(payment: PaymentDoc): Promise<PaymentDoc> {
 
 /** Records a full refund: payment -> refunded, application fee -> due again (if it was paid by this payment). */
 export async function markRefunded(payment: PaymentDoc, { refundId, reason, by }: { refundId?: string; reason?: string; by?: unknown } = {}): Promise<void> {
-  await Application.updateOne(
+  if (payment.purpose === 'objection') await Objection.updateMany({ _id: { $in: payment.objections }, feeStatus: 'paid', paymentRef: payment.paymentId }, { feeStatus: 'refunded' });
+  else await Application.updateOne(
     { _id: payment.application, feeStatus: 'paid', paymentMode: 'online', paymentRef: payment.paymentId, status: { $ne: 'verified' } },
     { feeStatus: 'pending', $unset: { paymentMode: 1, paymentRef: 1, paidAt: 1 } },
   );
@@ -122,6 +130,19 @@ export async function completePayment(payment: PaymentDoc, paymentId: string) {
   if (payment.status !== 'paid') {
     payment.set({ status: 'paid', paymentId, paidAt: new Date() });
     await payment.save();
+  }
+  if (payment.purpose === 'objection') {
+    // Paid after the final key: these objections can no longer be decided, so flag the money for a refund instead.
+    const exam = (await Objection.findOne({ _id: { $in: payment.objections } }).select('exam').lean())?.exam;
+    if (exam && (await AnswerKey.exists({ exam, stage: 'final', publishedAt: { $exists: true } }))) {
+      if (!payment.error) {
+        payment.error = 'Objection fee received after the final answer key was published; to be refunded by the accounts section';
+        await payment.save();
+      }
+      return Application.findById(payment.application).populate<{ exam: ExamDoc }>('exam');
+    }
+    await Objection.updateMany({ _id: { $in: payment.objections }, feeStatus: 'pending' }, { feeStatus: 'paid', paymentRef: payment.paymentId, paidAt: payment.paidAt });
+    return Application.findById(payment.application).populate<{ exam: ExamDoc }>('exam');
   }
   const app = await Application.findOneAndUpdate(
     // An order made before a correction or late fee changed the fee does not settle the new amount.

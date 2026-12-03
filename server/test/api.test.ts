@@ -184,7 +184,8 @@ test('full candidate journey: register → profile → uploads → apply → con
   const cl = await call(tok, 'GET', `/applications/${a._id}/call-letter`);
   assert.equal(cl.status, 200);
   assert.equal(cl.data.application.rollNo, 'JC1001');
-  assert.equal(cl.data.application.examCenter, 'Surat');
+  assert.equal(cl.data.application.examCenter, 'Sardar Vallabhbhai NIT (SRT01)');
+  assert.equal(cl.data.application.seatNo, 1);
 
   const list = await call(adm, 'GET', `/admin/applications?exam=${clerk._id}&q=asha`);
   assert.equal(list.data.total, 1);
@@ -526,7 +527,9 @@ test('forms: posts, extra questions, medium, correction, late fee, consent, with
   const consent = await call(tok, 'POST', `/applications/${id}/consent`, { given: true, medium: 'English' });
   assert.equal(consent.status, 200, JSON.stringify(consent.data));
   assert.equal(consent.data.application.medium, 'English');
+  await Exam.updateOne({ _id: exam._id }, { examCenters: ['Nowhere'] }); // no master centre serves this exam
   assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, {})).data.assigned, 1);
+  assert.equal((await call(tok, 'GET', `/applications/${id}`)).data.application.examCenter, 'Ahmedabad', 'no centre master: preferred city is the centre');
 
   // Recovery of lost numbers
   const me = (await call(tok, 'GET', '/auth/me')).data.user;
@@ -633,4 +636,230 @@ test('staff roles, audit log, login lockout, OTP hourly cap', async (t) => {
     env.otp.resendSeconds = saved.resend;
     env.otp.maxPerHour = saved.cap;
   }
+});
+
+test('centre master, capacity-aware seats with overflow, centre change, hall ticket and exam-day files', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { User } = await import('../src/models/User.js');
+  const { Application } = await import('../src/models/Application.js');
+  const day = 24 * 60 * 60 * 1000;
+  const adm = await login(ADMIN_EMAIL);
+  const ver = await login(VERIFIER_EMAIL);
+  const mk = (code: string, city: string, district: string, capacity: number) => call(adm, 'POST', '/admin/centres', { code, name: `Centre ${code}`, address: 'Main Road', city, district, capacity });
+  assert.equal((await call(ver, 'POST', '/admin/centres', { code: 'NOPE', name: 'x', city: 'x', district: 'x', capacity: 1 })).status, 403);
+  const t1 = (await mk('TP1', 'Testpur', 'Test District', 2)).data.centre;
+  const near = (await mk('NB1', 'Nearby', 'Test District', 1)).data.centre;
+  const far = (await mk('FW1', 'Faraway', 'Far District', 1)).data.centre;
+  assert.equal((await mk('tp1', 'Xcity', 'Ydist', 1)).status, 409, 'duplicate code (case-insensitive)');
+  const exam = (
+    await call(adm, 'POST', '/admin/exams', {
+      advtNo: 'SEAT/1', title: 'Seat test', department: 'D', postName: 'Clerk', applyStart: new Date(Date.now() - 10 * day), applyEnd: new Date(Date.now() - day), examDate: new Date(Date.now() + 20 * day),
+      examCenters: ['Testpur', 'Nearby', 'Faraway'], centerChangeStart: new Date(Date.now() - day), centerChangeEnd: new Date(Date.now() + 5 * day), examTime: '11:00 AM', reportingTime: '09:30 AM', gateCloseTime: '10:30 AM',
+    })
+  ).data.exam;
+  assert.ok(exam?._id);
+  const users = [];
+  for (let i = 0; i < 5; i += 1) {
+    const u = new User({ role: 'candidate', name: `Seat Cand ${i}`, email: `seat${i}@example.com`, mobile: `98000000${10 + i}` });
+    await u.setPassword('SeatPass123');
+    await u.save();
+    users.push(u);
+    await Application.create({ user: u._id, exam: exam._id, applicationNo: `SEAT${i}`, confirmationNo: `SEATC${i}`, status: 'verified', category: 'GEN', preferredCenter: 'Testpur', feeStatus: 'paid', confirmedAt: new Date(Date.now() - (10 - i) * 60000), snapshot: { personal: { surname: 'Cand', firstName: `Seat${i}`, dob: new Date('1999-01-01') }, user: { name: `Seat Cand ${i}` }, documents: {} } });
+  }
+  const roll = await call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, { prefix: 'S', startFrom: 1 });
+  assert.deepEqual(roll.data, { assigned: 4, overflow: 2, unallocated: 1 });
+  const apps = await Application.find({ exam: exam._id }).sort({ confirmedAt: 1 }).lean();
+  assert.deepEqual(apps.map((a) => [String(a.center ?? ''), a.seatNo ?? null, Boolean(a.centerOverflow), a.rollNo ?? null]), [
+    [String(t1._id), 1, false, 'S1'],
+    [String(t1._id), 2, false, 'S2'],
+    [String(near._id), 1, true, 'S3'],
+    [String(far._id), 1, true, 'S4'],
+    ['', null, false, null],
+  ]);
+  const seating = (await call(ver, 'GET', `/admin/exams/${exam._id}/seating`)).data;
+  assert.deepEqual(seating.centres.map((c: Json) => [c.code, c.used, c.overflow]), [['FW1', 1, 1], ['NB1', 1, 1], ['TP1', 2, 0]]);
+  assert.equal(seating.awaiting, 1);
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${t1._id}`, { capacity: 1 })).status, 400, 'capacity below allocated seats');
+  const csv = await call(adm, 'GET', `/admin/exams/${exam._id}/seating.csv?centre=${t1._id}`);
+  assert.equal(csv.data.trim().split('\n').length, 3);
+  const sheet = await fetch(`${base}/admin/exams/${exam._id}/attendance.pdf?centre=${t1._id}`, { headers: { Authorization: `Bearer ${adm}` } });
+  assert.equal(sheet.status, 200);
+  assert.equal(Buffer.from(await sheet.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+
+  // Candidate 3 overflowed to Faraway; Testpur is full, so moving back is refused until a seat frees up.
+  const tok = await login('seat3@example.com', 'SeatPass123');
+  const id = String(apps[3]._id);
+  const opts = (await call(tok, 'GET', `/applications/${id}/center-options`)).data;
+  assert.equal(opts.open, true);
+  assert.deepEqual(opts.options.map((o: Json) => [o.city, o.seatsLeft]), [['Testpur', 0], ['Nearby', 0], ['Faraway', 0]]);
+  assert.equal((await call(tok, 'POST', `/applications/${id}/center`, { city: 'Testpur' })).status, 409);
+  assert.equal((await call(tok, 'POST', `/applications/${id}/center`, { city: 'Mars' })).status, 400);
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${t1._id}`, { capacity: 3 })).status, 200);
+  const moved = await call(tok, 'POST', `/applications/${id}/center`, { city: 'Testpur' });
+  assert.equal(moved.status, 200, JSON.stringify(moved.data));
+  assert.equal(moved.data.application.examCenter, 'Centre TP1 (TP1)');
+  assert.equal(moved.data.application.seatNo, 3);
+  assert.equal(moved.data.application.centerOverflow, false);
+  const after1 = (await call(adm, 'GET', `/admin/exams/${exam._id}/seating`)).data.centres;
+  assert.deepEqual(after1.map((c: Json) => [c.code, c.used]), [['FW1', 0], ['NB1', 1], ['TP1', 3]]);
+
+  // Admin moves candidate 2 into the freed Faraway seat.
+  const adminMove = await call(adm, 'PATCH', `/admin/applications/${apps[2]._id}/center`, { centerId: String(far._id) });
+  assert.equal(adminMove.status, 200);
+  assert.equal(adminMove.data.application.examCenterAddress, 'Main Road, Faraway, Far District');
+  assert.equal((await call(adm, 'PATCH', `/admin/applications/${apps[0]._id}/center`, { centerId: String(far._id) })).status, 409, 'Faraway is full');
+  assert.equal((await call(adm, 'DELETE', `/admin/centres/${far._id}`)).status, 400, 'centre in use');
+
+  assert.equal((await call(tok, 'GET', `/applications/${id}/pdf/hall-ticket`)).status, 400, 'not released yet');
+  assert.equal((await call(adm, 'PATCH', `/admin/exams/${exam._id}/status`, { callLetterReleased: true })).status, 200);
+  const ht = await fetch(`${base}/applications/${id}/pdf/hall-ticket`, { headers: { Authorization: `Bearer ${tok}` } });
+  assert.equal(ht.status, 200);
+  assert.equal(Buffer.from(await ht.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+  assert.equal((await call(tok, 'GET', `/applications/${id}/center-options`)).data.open, false);
+  assert.equal((await call(tok, 'POST', `/applications/${id}/center`, { city: 'Nearby' })).status, 400, 'hall tickets released');
+  const logs = (await call(adm, 'GET', '/admin/audit?entity=centre')).data.logs;
+  assert.ok(logs.some((l: Json) => l.action === 'centre.update' && l.changes?.capacity?.to === 3));
+
+  // Deactivate/Activate sends only `active` and must keep the other fields.
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { order: 7 })).status, 200);
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: false })).status, 200);
+  const toggled = (await call(adm, 'PATCH', `/admin/centres/${near._id}`, { active: true })).data.centre;
+  assert.deepEqual([toggled.address, toggled.order, toggled.capacity, toggled.active], ['Main Road', 7, 1, true]);
+
+  // Two overlapping roll-number batches: every application gets one seat and one roll number, and seat counts match.
+  for (let i = 5; i < 8; i += 1) {
+    const u = new User({ role: 'candidate', name: `Seat Cand ${i}`, email: `seat${i}@example.com`, mobile: `98000000${10 + i}` });
+    await u.setPassword('SeatPass123');
+    await u.save();
+    await Application.create({ user: u._id, exam: exam._id, applicationNo: `SEAT${i}`, confirmationNo: `SEATC${i}`, status: 'verified', category: 'GEN', preferredCenter: 'Nearby', feeStatus: 'paid', confirmedAt: new Date(), snapshot: { personal: { surname: 'Cand', firstName: `Seat${i}`, dob: new Date('1999-01-01') }, user: { name: `Seat Cand ${i}` }, documents: {} } });
+  }
+  assert.equal((await call(adm, 'PATCH', `/admin/centres/${near._id}`, { capacity: 10 })).status, 200);
+  const batches = await Promise.all([1, 2].map(() => call(adm, 'POST', `/admin/exams/${exam._id}/roll-numbers`, { prefix: 'S', startFrom: 1 })));
+  assert.ok(batches.every((b) => b.status === 200), JSON.stringify(batches.map((b) => b.data)));
+  assert.equal(batches[0].data.assigned + batches[1].data.assigned, 4, 'candidate 4 and the three new ones, once each');
+  const all = await Application.find({ exam: exam._id }).lean();
+  assert.ok(all.every((a) => a.rollNo && a.center));
+  assert.equal(new Set(all.map((a) => a.rollNo)).size, all.length);
+  const seats = (await call(adm, 'GET', `/admin/exams/${exam._id}/seating`)).data.centres;
+  for (const c of seats) assert.equal(c.used, all.filter((a) => String(a.center) === String(c._id)).length, `seat count at ${c.code}`);
+});
+
+test('answer key, paid objections, final key, score upload, normalisation, cut-offs, merit list and result lookup', async (t) => {
+  if (skip) return t.skip('MongoDB not available');
+  const { User } = await import('../src/models/User.js');
+  const { Application } = await import('../src/models/Application.js');
+  const day = 24 * 60 * 60 * 1000;
+  const adm = await login(ADMIN_EMAIL);
+  const ver = await login(VERIFIER_EMAIL);
+  const exam = (
+    await call(adm, 'POST', '/admin/exams', {
+      advtNo: 'RES/1', title: 'Result test', department: 'D', postName: 'Clerk', applyStart: new Date(Date.now() - 30 * day), applyEnd: new Date(Date.now() - 20 * day), examDate: new Date(Date.now() - 5 * day), examCenters: ['Ahmedabad'],
+    })
+  ).data.exam;
+  const cats = ['GEN', 'GEN', 'SC', 'SEBC'] as const;
+  const apps: { _id: unknown }[] = [];
+  for (const [i, category] of cats.entries()) {
+    const u = new User({ role: 'candidate', name: `Res Cand ${i}`, email: `res${i}@example.com`, mobile: `98100000${10 + i}` });
+    await u.setPassword('ResPass123');
+    await u.save();
+    apps.push(await Application.create({ user: u._id, exam: exam._id, applicationNo: `RES${i}`, confirmationNo: `RESC${i}`, status: 'verified', category, feeStatus: 'paid', rollNo: `R${i + 1}`, snapshot: { personal: { surname: 'Cand', firstName: `Res${i}`, dob: new Date(`199${i}-05-01`), gender: i === 1 ? 'female' : 'male' }, user: { name: `Res Cand ${i}` }, documents: {} } }));
+  }
+  const settings = (b: Json) => call(adm, 'PATCH', `/admin/exams/${exam._id}/result-settings`, b);
+  assert.equal((await settings({ questionCount: 5, marksPerQuestion: 2, negativeMarks: 0.5, objectionStart: new Date(Date.now() - day), objectionEnd: new Date(Date.now() + 2 * day), objectionFee: 100, cutoffs: { GEN: 6, SC: 3 }, vacancies: { GEN: 1, SC: 1 } })).status, 200);
+  assert.equal((await call(ver, 'PUT', `/admin/exams/${exam._id}/answer-key/provisional`, { answers: 'ABCDA' })).status, 403);
+  assert.equal((await call(adm, 'PUT', `/admin/exams/${exam._id}/answer-key/provisional`, { answers: 'ABCD' })).status, 400, 'wrong length');
+  assert.equal((await call(adm, 'PUT', `/admin/exams/${exam._id}/answer-key/provisional`, { answers: 'ABCDA' })).status, 200);
+  assert.equal((await call(null, 'GET', `/public/exams/${exam._id}/answer-key/provisional.pdf`)).status, 404, 'not published yet');
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/answer-key/provisional/publish`)).status, 200);
+  const keyPdf = await fetch(`${base}/public/exams/${exam._id}/answer-key/provisional.pdf`);
+  assert.equal(keyPdf.status, 200);
+  assert.equal(Buffer.from(await keyPdf.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+
+  // Candidate 0 objects to Q2 and pays the fee.
+  const tok = await login('res0@example.com', 'ResPass123');
+  const a0 = String(apps[0]._id);
+  const info = (await call(tok, 'GET', `/applications/${a0}/results-info`)).data;
+  assert.equal(info.objection.open, true);
+  assert.equal(info.keys.provisional.questions, 5);
+  assert.equal(info.result, null);
+  assert.equal((await call(tok, 'POST', `/applications/${a0}/objections`, { items: [{ questionNo: 2, claimed: 'B', reason: 'Same as the key, should fail' }] })).status, 400);
+  const obj = await call(tok, 'POST', `/applications/${a0}/objections`, { items: [{ questionNo: 2, claimed: 'c', reason: 'Option C is correct as per the textbook' }, { questionNo: 4, claimed: 'A', reason: 'Option A is also correct here' }] });
+  assert.equal(obj.status, 201, JSON.stringify(obj.data));
+  assert.equal(obj.data.due, 200);
+  assert.equal((await call(tok, 'POST', `/applications/${a0}/objections`, { items: [{ questionNo: 2, claimed: 'D', reason: 'Trying the same question again' }] })).status, 409);
+  assert.equal((await call(tok, 'DELETE', `/applications/${a0}/objections/${obj.data.objections[1]._id}`)).status, 200);
+  const order = await call(tok, 'POST', `/applications/${a0}/objections/pay`, { provider: 'demo' });
+  assert.equal(order.status, 201, JSON.stringify(order.data));
+  assert.equal(order.data.amount, 10000);
+  const paid = await call(tok, 'POST', `/applications/${a0}/payment/verify`, { orderId: order.data.orderId });
+  assert.equal(paid.status, 200, JSON.stringify(paid.data));
+  assert.deepEqual(paid.data.objections.map((o: Json) => [o.questionNo, o.feeStatus]), [[2, 'paid']]);
+  assert.equal(paid.data.application.feeStatus, 'paid', 'application fee untouched');
+
+  // Final key: blocked while the window is open and objections are undecided.
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/answer-key/final/publish`)).status, 400);
+  assert.equal((await settings({ objectionStart: new Date(Date.now() - 3 * day), objectionEnd: new Date(Date.now() - 2 * day) })).status, 200);
+  assert.equal((await call(tok, 'POST', `/applications/${a0}/objections`, { items: [{ questionNo: 3, claimed: 'A', reason: 'Window is closed now' }] })).status, 400);
+  const decided = await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'accepted', response: 'Both B and C are correct', revisedAnswer: 'B/C' });
+  assert.deepEqual(decided.data, { updated: 1, revised: 'B/C' });
+  const finalQ2 = async () => (await call(adm, 'GET', `/admin/exams/${exam._id}/results-setup`)).data.keys.final.answers[1];
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'rejected', response: 'On review, only B is correct' })).status, 200);
+  assert.equal(await finalQ2(), 'B', 'rejecting undoes the earlier revision');
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/objections/decide`, { questionNo: 2, status: 'accepted', response: 'Both B and C are correct', revisedAnswer: 'B/C' })).status, 200);
+  assert.equal(await finalQ2(), 'B/C');
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/answer-key/final/publish`)).status, 200);
+  const mine = (await call(tok, 'GET', `/applications/${a0}/results-info`)).data;
+  assert.equal(mine.objections[0].status, 'accepted');
+  assert.equal(mine.keys.final.questions, 5);
+  assert.equal((await fetch(`${base}/public/exams/${exam._id}/answer-key/final.pdf`)).status, 200);
+
+  // Scores from OMR responses: +2 / -0.5; R4 absent; unknown roll rejected.
+  const csv = 'rollNo,shift,responses,absent\nR1,1,ABCDA,\nR2,1,ACCD-,\nR3,2,ABBBB,\nR4,1,,Y\nZZZ9,1,AAAAA,\n';
+  const dry = await call(adm, 'POST', `/admin/exams/${exam._id}/scores`, { csv, dryRun: true });
+  assert.deepEqual([dry.data.saved, dry.data.valid, dry.data.errorCount], [0, 4, 1]);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/scores`, { csv })).data.saved, 4);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 400, 'not computed');
+  assert.deepEqual((await call(adm, 'POST', `/admin/exams/${exam._id}/results/compute`)).data, { total: 4, present: 3, absent: 1, qualified: 2 });
+  const list = async () => (await call(adm, 'GET', `/admin/exams/${exam._id}/results`)).data.results.map((x: Json) => [x.rollNo, x.score ?? null, x.rank ?? null, Boolean(x.qualified)]);
+  assert.deepEqual(await list(), [['R1', 10, 1, true], ['R2', 8, 2, true], ['R3', 2.5, 3, false], ['R4', null, null, false]]);
+  const sugg = (await call(adm, 'GET', `/admin/exams/${exam._id}/cutoff-suggestion?ratio=1`)).data.suggestion;
+  assert.deepEqual([sugg.GEN, sugg.SC, sugg.ST], [10, 2.5, null]);
+
+  // Z-score: R3 alone in shift 2 moves to the overall mean (6.83) and clears the SC cut-off.
+  assert.equal((await settings({ normalisation: 'zscore' })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/compute`)).data.qualified, 2);
+  assert.deepEqual(await list(), [['R1', 10, 1, true], ['R3', 6.83, 2, true], ['R2', 3.66, 3, false], ['R4', null, null, false]]);
+  const sugg3 = (await call(adm, 'GET', `/admin/exams/${exam._id}/cutoff-suggestion?ratio=3`)).data.suggestion;
+  assert.deepEqual([sugg3.GEN, sugg3.SC], [3.66, 6.83], 'suggestion follows score order, not insertion order');
+  const { objectionWindow } = await import('../src/services/results.js');
+  assert.equal(objectionWindow({ objectionStart: new Date(Date.now() - day), objectionEnd: new Date(Date.now() - 60000) }), false, 'closes at the exact time set');
+
+  assert.equal((await settings({ cutoffs: { GEN: 6, SC: 3 } })).status, 200);
+  assert.equal((await settings({ cutoffs: { GEN: 7, SC: 3 } })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 400, 'cut-off changed since computing');
+  assert.equal((await settings({ cutoffs: { GEN: 6, SC: 3 } })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/compute`)).status, 200);
+  assert.equal((await call(null, 'GET', `/public/exams/${exam._id}/merit-list.pdf`)).status, 404);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/results/publish`, { published: true })).status, 200);
+  assert.equal((await call(adm, 'POST', `/admin/exams/${exam._id}/scores`, { csv })).status, 400, 'locked after publishing');
+  const card = (await call(tok, 'GET', `/applications/${a0}/results-info`)).data.result;
+  assert.deepEqual([card.score, card.rank, card.qualified, card.cutoff], [10, 1, true, 6]);
+  const pdf = await fetch(`${base}/applications/${a0}/pdf/result`, { headers: { Authorization: `Bearer ${tok}` } });
+  assert.equal(pdf.status, 200);
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+  assert.equal((await fetch(`${base}/public/exams/${exam._id}/merit-list.pdf`)).status, 200);
+  const csvOut = await call(adm, 'GET', `/admin/exams/${exam._id}/results.csv?qualified=true`);
+  assert.equal(csvOut.data.trim().split('\n').length, 3);
+
+  // Public lookup by roll number + date of birth, then a signed PDF link.
+  assert.equal((await call(null, 'POST', '/public/result', { examId: exam._id, rollNo: 'R3', dob: '1992-05-02' })).status, 404);
+  const look = await call(null, 'POST', '/public/result', { examId: exam._id, rollNo: 'r3', dob: '1992-05-01' });
+  assert.equal(look.status, 200, JSON.stringify(look.data));
+  assert.deepEqual([look.data.result.score, look.data.result.categoryRank, look.data.result.qualified, look.data.result.cutoff], [6.83, 1, true, 3]);
+  assert.equal((await fetch(`${base}${look.data.pdf}`)).status, 200);
+  assert.equal((await fetch(`${base}${look.data.pdf.replace(/t=[0-9a-f]+/, 't=' + '0'.repeat(32))}`)).status, 403);
+  assert.equal((await call(null, 'GET', '/public/results')).data.exams.some((e: Json) => e.advtNo === 'RES/1'), false, 'draft advertisement stays hidden');
+  assert.equal((await call(adm, 'PATCH', `/admin/exams/${exam._id}/status`, { status: 'published' })).status, 200);
+  const pub = (await call(null, 'GET', '/public/results')).data.exams.find((e: Json) => e.advtNo === 'RES/1');
+  assert.ok(pub.resultPublished && pub.keys.provisional && pub.keys.final);
 });

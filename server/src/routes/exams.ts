@@ -9,7 +9,11 @@ import { publicRules } from '../services/files.js';
 import { mailProvider } from '../services/mail.js';
 import { GATEWAY_LABELS } from '../services/gateways.js';
 import { enabledGateways, paymentProvider } from '../services/payments.js';
-import { verifyCode } from '../services/pdf.js';
+import crypto from 'node:crypto';
+import { AnswerKey } from '../models/AnswerKey.js';
+import { meritListPdf, keyChanges } from './adminResults.js';
+import { resultCard } from './applications.js';
+import { renderAnswerKey, renderPdf, verifyCode } from '../services/pdf.js';
 import { smsProvider } from '../services/sms.js';
 import rateLimit from 'express-rate-limit';
 import { assertCaptcha, issueCaptcha } from '../services/captcha.js';
@@ -79,6 +83,74 @@ r.post('/recover', lookupLimiter, async (req, res) => {
   res.json({ ok: true, sentTo: [mask(user.mobile), mask(user.email)].filter(Boolean), demoValue: env.demoMode ? value : undefined });
 });
 
+// Exams with a published answer key or result.
+r.get('/results', async (_req, res) => {
+  const keys = await AnswerKey.find({ publishedAt: { $exists: true } }).select('exam stage publishedAt').lean();
+  const ids = [...new Set(keys.map((k) => String(k.exam)))];
+  const exams = await Exam.find({ status: { $ne: 'draft' }, $or: [{ _id: { $in: ids } }, { resultPublished: true }] })
+    .select('advtNo title postName examDate resultPublished resultPublishedAt objectionStart objectionEnd objectionFee')
+    .sort({ examDate: -1 })
+    .lean();
+  res.json({
+    exams: exams.map((e) => ({ ...e, keys: Object.fromEntries(keys.filter((k) => String(k.exam) === String(e._id)).map((k) => [k.stage, k.publishedAt])) })),
+  });
+});
+
+r.get('/exams/:id/answer-key/:stage.pdf', async (req, res) => {
+  const stage = z.enum(['provisional', 'final']).parse(req.params.stage);
+  const exam = await Exam.findById(req.params.id);
+  const [key, prov] = exam ? await Promise.all([AnswerKey.findOne({ exam: exam._id, stage, publishedAt: { $exists: true } }), AnswerKey.findOne({ exam: exam._id, stage: 'provisional' })]) : [];
+  if (!exam || !key) throw new HttpError(404, 'This answer key is not published');
+  res.type('application/pdf').attachment(`${stage}-answer-key-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).send(await renderAnswerKey(exam.toObject(), stage, key.answers, keyChanges(prov?.answers, key.answers, stage)));
+});
+
+// A published result cannot change until it is withdrawn, so one render per publication serves every download.
+const meritCache = new Map<string, { at: number; pdf: Promise<Buffer> }>();
+r.get('/exams/:id/merit-list.pdf', async (req, res) => {
+  const exam = await Exam.findById(req.params.id);
+  if (!exam?.resultPublished) throw new HttpError(404, 'Result is not published');
+  const at = exam.resultPublishedAt?.getTime() ?? 0;
+  let hit = meritCache.get(String(exam._id));
+  if (!hit || hit.at !== at) {
+    hit = { at, pdf: meritListPdf(exam) };
+    meritCache.set(String(exam._id), hit);
+    hit.pdf.catch(() => meritCache.delete(String(exam._id)));
+  }
+  res.type('application/pdf').attachment(`merit-list-${exam.advtNo.replace(/[^A-Za-z0-9]/g, '')}.pdf`).send(await hit.pdf);
+});
+
+// Signed, short-lived link so the score card can be downloaded after one CAPTCHA-checked lookup.
+const RESULT_LINK_MS = 30 * 60 * 1000;
+const resultSig = (id: string, exp: number) => crypto.createHmac('sha256', env.jwtSecret).update(`result:${id}:${exp}`).digest('hex').slice(0, 32);
+
+r.post('/result', lookupLimiter, async (req, res) => {
+  const body = z.object({ examId: z.string().regex(/^[a-f0-9]{24}$/i), rollNo: z.string().trim().toUpperCase().min(1).max(30), dob: z.coerce.date() }).parse(req.body);
+  await assertCaptcha(req.body);
+  const exam = await Exam.findById(body.examId);
+  const app = exam?.resultPublished ? await Application.findOne({ exam: exam._id, rollNo: body.rollNo }).populate<{ exam: ExamDoc }>('exam') : null;
+  const dob = (app?.snapshot as { personal?: { dob?: Date } } | undefined)?.personal?.dob;
+  const card = app && dob && new Date(dob).toISOString().slice(0, 10) === body.dob.toISOString().slice(0, 10) ? await resultCard(app) : null;
+  if (!app || !card) throw new HttpError(404, 'No result found for this roll number and date of birth');
+  const exp = Date.now() + RESULT_LINK_MS;
+  res.json({
+    result: { name: card.name, rollNo: card.rollNo, category: card.category, absent: card.absent, raw: card.raw, normalised: card.normalised, score: card.score, rank: card.rank, categoryRank: card.categoryRank, qualified: card.qualified, cutoff: card.cutoff, correct: card.correct, wrong: card.wrong, blank: card.blank },
+    exam: { advtNo: exam!.advtNo, title: exam!.title },
+    pdf: `/public/result/${app._id}.pdf?e=${exp}&t=${resultSig(String(app._id), exp)}`,
+  });
+});
+
+r.get('/result/:id.pdf', async (req, res) => {
+  const exp = Number(req.query.e);
+  const id = String(req.params.id);
+  const t = String(req.query.t || '');
+  const good = resultSig(id, exp);
+  if (!exp || exp < Date.now() || t.length !== good.length || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(good))) throw new HttpError(403, 'This download link has expired. Look up the result again.');
+  const app = await Application.findById(id).populate<{ exam: ExamDoc }>('exam');
+  const card = app && (await resultCard(app));
+  if (!app || !card) throw new HttpError(404, 'Result not found');
+  res.type('application/pdf').attachment(`result-${app.rollNo}.pdf`).send(await renderPdf('result', { ...app.toObject(), result: card }));
+});
+
 r.post('/status', async (req, res) => {
   const body = z.object({ number: z.string().trim().min(4).max(40), dob: z.coerce.date() }).parse(req.body);
   await assertCaptcha(req.body);
@@ -107,9 +179,11 @@ r.post('/status', async (req, res) => {
 r.get('/verify/:code', async (req, res) => {
   const code = String(req.params.code).toUpperCase();
   const appNo = code.replace(/-[0-9A-F]{10}$/, '');
-  const app = await Application.findOne({ applicationNo: appNo }).populate<{ exam: ExamDoc }>('exam', 'advtNo title postName examDate callLetterReleased');
+  const app = await Application.findOne({ applicationNo: appNo }).populate<{ exam: ExamDoc }>('exam', 'advtNo title postName examDate callLetterReleased resultPublished cutoffs');
   if (!app || verifyCode(app).toUpperCase() !== code || app.status === 'draft') throw new HttpError(404, 'This document could not be verified. It may be forged or altered.');
   const p = app.snapshot?.personal || {};
+  // Lets a score card be checked against the published marks and ranks.
+  const r = await resultCard(app);
   res.json({
     valid: true,
     document: {
@@ -125,6 +199,7 @@ r.get('/verify/:code', async (req, res) => {
       rollNo: app.exam?.callLetterReleased ? app.rollNo : undefined,
       examCenter: app.exam?.callLetterReleased ? app.examCenter : undefined,
       exam: { advtNo: app.exam?.advtNo, title: app.exam?.title, postName: app.exam?.postName, examDate: app.exam?.examDate },
+      result: r ? { absent: r.absent, score: r.score, rank: r.rank, categoryRank: r.categoryRank, qualified: r.qualified, cutoff: r.cutoff } : undefined,
     },
   });
 });

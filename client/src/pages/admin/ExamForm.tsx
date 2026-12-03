@@ -56,6 +56,11 @@ interface ExamFormState {
   certificateValidFrom: string;
   consentRequired: boolean;
   consentEnd: string;
+  centerChangeStart: string;
+  centerChangeEnd: string;
+  examTime: string;
+  reportingTime: string;
+  gateCloseTime: string;
   _id?: string;
   __v?: number;
   createdAt?: string;
@@ -96,6 +101,11 @@ const blank: ExamFormState = {
   certificateValidFrom: '',
   consentRequired: false,
   consentEnd: '',
+  centerChangeStart: '',
+  centerChangeEnd: '',
+  examTime: '',
+  reportingTime: '',
+  gateCloseTime: '',
 };
 
 export default function ExamForm() {
@@ -113,7 +123,7 @@ export default function ExamForm() {
       .get<{ exam: Exam }>(`/admin/exams/${id}`)
       .then((r) => {
         const e = r.data.exam;
-        setF({ ...blank, ...e, applyStart: isoDate(e.applyStart), applyEnd: isoDate(e.applyEnd), feeLastDate: isoDate(e.feeLastDate), examDate: isoDate(e.examDate), ageAsOn: isoDate(e.ageAsOn), correctionEnd: isoDate(e.correctionEnd), lateFeeLastDate: isoDate(e.lateFeeLastDate), certificateValidFrom: isoDate(e.certificateValidFrom), consentEnd: isoDate(e.consentEnd), questions: (e.questions || []).map((q) => ({ key: q.key, label: q.label, type: q.type, required: q.required, optionsText: (q.options || []).join(', ') })), fee: { ...blank.fee, ...e.fee }, ageRelaxation: { ...blank.ageRelaxation, ...e.ageRelaxation } });
+        setF({ ...blank, ...e, applyStart: isoDate(e.applyStart), applyEnd: isoDate(e.applyEnd), feeLastDate: isoDate(e.feeLastDate), examDate: isoDate(e.examDate), ageAsOn: isoDate(e.ageAsOn), correctionEnd: isoDate(e.correctionEnd), lateFeeLastDate: isoDate(e.lateFeeLastDate), certificateValidFrom: isoDate(e.certificateValidFrom), consentEnd: isoDate(e.consentEnd), centerChangeStart: isoDate(e.centerChangeStart), centerChangeEnd: isoDate(e.centerChangeEnd), examTime: e.examTime || '', reportingTime: e.reportingTime || '', gateCloseTime: e.gateCloseTime || '', questions: (e.questions || []).map((q) => ({ key: q.key, label: q.label, type: q.type, required: q.required, optionsText: (q.options || []).join(', ') })), fee: { ...blank.fee, ...e.fee }, ageRelaxation: { ...blank.ageRelaxation, ...e.ageRelaxation } });
         setCenters((e.examCenters || []).join(', '));
         setMediums((e.mediums || []).join(', '));
       })
@@ -181,7 +191,7 @@ export default function ExamForm() {
         <Field label="Notification PDF URL">
           <input className="input" type="url" value={f.notificationUrl} onChange={set('notificationUrl')} />
         </Field>
-        <Field label="Exam centres" hint="Comma separated, e.g. Ahmedabad, Surat">
+        <Field label="Exam centres (cities)" hint="Comma separated, e.g. Ahmedabad, Surat. Seats come from the centre master for these cities.">
           <input className="input" value={centers} onChange={(e) => setCenters(e.target.value)} />
         </Field>
       </div>
@@ -247,6 +257,21 @@ export default function ExamForm() {
       <div>
         <div className="h2 mb-1">Dates, late fee and consent</div>
         <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Centre change from" hint="Candidates may change their centre city in this window, until hall tickets are released">
+            <input className="input" type="date" value={f.centerChangeStart} onChange={set('centerChangeStart')} />
+          </Field>
+          <Field label="Centre change until">
+            <input className="input" type="date" value={f.centerChangeEnd} onChange={set('centerChangeEnd')} />
+          </Field>
+          <Field label="Exam time" hint="Printed on the hall ticket, e.g. 11:00 AM to 1:00 PM">
+            <input className="input" value={f.examTime} onChange={set('examTime')} />
+          </Field>
+          <Field label="Reporting time">
+            <input className="input" value={f.reportingTime} onChange={set('reportingTime')} placeholder="09:30 AM" />
+          </Field>
+          <Field label="Gate closes at">
+            <input className="input" value={f.gateCloseTime} onChange={set('gateCloseTime')} placeholder="10:30 AM" />
+          </Field>
           <Field label="Corrections allowed until" hint="Confirmed applications can be corrected until this date; defaults to the last date to apply">
             <input className="input" type="date" value={f.correctionEnd} onChange={set('correctionEnd')} />
           </Field>
